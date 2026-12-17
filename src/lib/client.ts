@@ -26,6 +26,7 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(withLocation(url), {
     ...init,
     cache: "no-store",
+    credentials: "same-origin",
     headers,
   });
   const text = await res.text();

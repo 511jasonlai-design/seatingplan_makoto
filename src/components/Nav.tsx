@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAuth } from "./AuthGate";
 import { locations, useLocation } from "./LocationProvider";
 
 const links = [
@@ -15,6 +16,7 @@ const links = [
 export function Nav() {
   const pathname = usePathname();
   const { id, setId } = useLocation();
+  const { username, logout } = useAuth();
   return (
     <header className="nav">
       <div className="nav-inner">
@@ -31,6 +33,9 @@ export function Nav() {
             );
           })}
         </nav>
+        <button type="button" className="loc-tab" onClick={() => void logout()}>
+          ログアウト（{username}）
+        </button>
         <div className="loc-tabs" role="tablist" aria-label="拠点">
           {locations.map((location) => (
             <button

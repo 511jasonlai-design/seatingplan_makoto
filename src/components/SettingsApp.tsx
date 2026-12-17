@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
+import { AccountPanel } from "./AccountPanel";
 import { useLocation } from "./LocationProvider";
 import { defaultSettings } from "@/lib/defaults";
 import { newId } from "@/lib/people";
@@ -100,6 +101,7 @@ export function SettingsApp() {
         {locationName}の時間帯、卓と座席、作業場所の初期名、メモ欄を変えられます。卓の追加や座席番号の変更は、この拠点のレイアウトだけに残ります。すでに記録した日の配置は、その日の画面に残ります。
       </p>
       {message && <p className="notice">{message}</p>}
+      <AccountPanel />
 
       <section className="panel">
         <h2>表示名</h2>
