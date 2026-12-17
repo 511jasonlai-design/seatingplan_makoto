@@ -51,7 +51,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   if (phase === "loading") return <p className="loading">読み込んでいます…</p>;
   if (phase === "login") {
     return (
-      <LoginForm
+      <LoginScreen
         onDone={(name, nextRole) => {
           setUsername(name);
           setRole(nextRole);
@@ -64,7 +64,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   return <AuthContext.Provider value={{ username, role, logout }}>{children}</AuthContext.Provider>;
 }
 
-function LoginForm({ onDone }: { onDone: (username: string, role: Role) => void }) {
+function LoginScreen({ onDone }: { onDone: (username: string, role: Role) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -95,6 +95,7 @@ function LoginForm({ onDone }: { onDone: (username: string, role: Role) => void 
 
   return (
     <div className="auth-wrap">
+      <div className="auth-stack">
       <form className="auth-card" onSubmit={(event) => void submit(event)}>
         <h1>ログイン</h1>
         <p className="muted">ユーザー名とパスワードを入力してください。</p>
@@ -154,6 +155,90 @@ function LoginForm({ onDone }: { onDone: (username: string, role: Role) => void 
           ログイン
         </button>
       </form>
+      <OwnerReset onDone={onDone} />
+      </div>
     </div>
+  );
+}
+
+function OwnerReset({ onDone }: { onDone: (username: string, role: Role) => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (password !== confirm) {
+      setMessage(SETUP_CONFIRM_MISMATCH);
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const res = await api<{ username: string; role?: Role }>("/api/auth/owner-reset", {
+        method: "POST",
+        body: JSON.stringify({ username, password, confirm }),
+      });
+      onDone(res.username, res.role === "admin" ? "admin" : "user");
+    } catch (error) {
+      setMessage(error instanceof ApiError ? error.message : "送信できませんでした");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="auth-card" onSubmit={(event) => void submit(event)}>
+      <details>
+        <summary>管理者リセット</summary>
+        <p className="muted">
+          Grokにサインインしているアプリの所有者だけが、管理者のユーザー名とパスワードを設定し直せます。座席の記録はそのまま残ります。
+        </p>
+        <label>
+          ユーザー名
+          <input
+            className="text"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            autoComplete="username"
+            aria-label="管理者のユーザー名"
+            required
+            maxLength={32}
+          />
+        </label>
+        <label>
+          パスワード
+          <input
+            className="text"
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete="new-password"
+            aria-label="管理者のパスワード"
+            required
+            minLength={8}
+            maxLength={72}
+          />
+        </label>
+        <label>
+          パスワード（確認）
+          <input
+            className="text"
+            type="password"
+            value={confirm}
+            onChange={(event) => setConfirm(event.target.value)}
+            autoComplete="new-password"
+            aria-label="管理者のパスワードの確認"
+            maxLength={72}
+          />
+        </label>
+        {message && <p className="error-box">{message}</p>}
+        <button type="submit" className="btn primary" disabled={busy}>
+          管理者を設定し直す
+        </button>
+      </details>
+    </form>
   );
 }

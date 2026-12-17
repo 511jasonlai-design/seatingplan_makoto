@@ -87,6 +87,7 @@ h3 { font-size: 0.95rem; margin: 0.6rem 0 0.3rem; }
 .schedule-table th, .schedule-table td { border: 1px solid var(--line); padding: 6px; text-align: center; white-space: nowrap; }
 .stack { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; align-items: flex-start; }
 .auth-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
+.auth-stack { width: min(420px, 100%); display: flex; flex-direction: column; gap: 16px; }
 .auth-card { width: min(420px, 100%); background: var(--card); border: 1px solid var(--line); padding: 20px; display: flex; flex-direction: column; gap: 12px; }
 .auth-card label { display: flex; flex-direction: column; gap: 4px; }
 .auth-card input, .stack input.text { width: min(100%, 420px); }
@@ -94,6 +95,7 @@ h3 { font-size: 0.95rem; margin: 0.6rem 0 0.3rem; }
 .account-list li { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .account-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .auth-card details { display: flex; flex-direction: column; gap: 12px; }
+.auth-card details .btn { width: 100%; }
 .auth-card summary { cursor: pointer; }
 .warn-list { margin: 8px 0 12px; padding-left: 1.2em; color: var(--muted); }
 .brand {

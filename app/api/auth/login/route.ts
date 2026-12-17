@@ -1,6 +1,5 @@
 import { readJson, rejectCrossSite } from "@/lib/guard";
 import { fail, json, run } from "@/lib/http";
-import { requestMayBootstrap } from "@/lib/owner-bootstrap";
 import { usernameKey } from "@/lib/passwords";
 import {
   clientAddress,
@@ -51,14 +50,12 @@ export function POST(request: Request) {
     }
     if (setupAttempt) {
       const tokenOk = setupTokenMatches(setupCode);
-      const ownerOk = tokenOk ? false : await requestMayBootstrap(request);
       const outcome = decideSetup({
         blocked: false,
         setupAttempt,
         confirmMatches: true,
         loggedIn: false,
         tokenOk,
-        ownerOk,
         created: false,
       });
       if (outcome === "bad-code") {

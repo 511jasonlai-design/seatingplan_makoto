@@ -161,6 +161,35 @@ export async function insertFirstAdmin(
   return { id: row.id, username: row.username, role: "admin" };
 }
 
+export async function resetAdminAccount(usernameInput: string, password: string): Promise<Account> {
+  const usernameError = checkUsername(usernameInput);
+  if (usernameError) throw new ValidationError(usernameError);
+  const passwordError = checkPassword(password);
+  if (passwordError) throw new ValidationError(passwordError);
+  const username = usernameInput.trim();
+  if (usernameKey(username) === usernameKey(password)) {
+    throw new ValidationError("パスワードはユーザー名と別にしてください");
+  }
+  const hash = await hashPassword(password);
+  const id = newId("acct");
+  return withTransaction((query) => replaceWithAdmin(query, { id, username, passwordHash: hash }));
+}
+
+export async function replaceWithAdmin(
+  query: Query,
+  row: { id: string; username: string; passwordHash: string },
+): Promise<Account> {
+  await query(`select pg_advisory_xact_lock(7272742)`);
+  await query(`delete from sessions`);
+  await query(`delete from login_failures`);
+  await query(`delete from accounts`);
+  await query(
+    `insert into accounts (id, username, username_key, password_hash, role) values ($1, $2, $3, $4, 'admin')`,
+    [row.id, row.username, usernameKey(row.username), row.passwordHash],
+  );
+  return { id: row.id, username: row.username, role: "admin" };
+}
+
 export async function loginAccount(usernameInput: string, password: string): Promise<Account | null> {
   const username = usernameInput.trim();
   if (!username || !password) {
