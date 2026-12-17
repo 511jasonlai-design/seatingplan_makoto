@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
+import { SETUP_CONFIRM_MISMATCH } from "@/lib/setup-flow";
 
 type Role = "admin" | "user";
 type AuthValue = { username: string; role: Role; logout: () => Promise<void> };
@@ -73,8 +74,8 @@ function LoginForm({ onDone }: { onDone: (username: string, role: Role) => void 
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (setupCode && password !== confirm) {
-      setMessage("確認用のパスワードが一致しません");
+    if (setupCode.trim() && password !== confirm) {
+      setMessage(SETUP_CONFIRM_MISMATCH);
       return;
     }
     setBusy(true);
@@ -82,7 +83,7 @@ function LoginForm({ onDone }: { onDone: (username: string, role: Role) => void 
     try {
       const res = await api<{ username: string; role?: Role }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ username, password, setupCode }),
+        body: JSON.stringify({ username, password, confirm, setupCode }),
       });
       onDone(res.username, res.role === "admin" ? "admin" : "user");
     } catch (error) {
@@ -146,7 +147,7 @@ function LoginForm({ onDone }: { onDone: (username: string, role: Role) => void 
               maxLength={72}
             />
           </label>
-          <p className="muted">初期設定コードは、アプリの秘密情報の画面にあります。2回目からはユーザー名とパスワードだけでログインします。</p>
+          <p className="muted">初期設定コードは、アプリの秘密情報の画面にあります。確認の欄には、上と同じパスワードを入れてください。2回目からはユーザー名とパスワードだけでログインします。</p>
         </details>
         {message && <p className="error-box">{message}</p>}
         <button type="submit" className="btn primary" disabled={busy}>
