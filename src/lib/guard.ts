@@ -1,10 +1,12 @@
 import { getIdentity, requireTeamRole } from "../../cursor/identity.js";
+import { fail } from "./http";
+import { locationFromRequest, type LocationId } from "./locations";
 import { ensureReady } from "./seed";
 import type { DataSpace } from "./types";
 import { ValidationError } from "./validate";
-import { fail } from "./http";
 
 export type Auth = { space: DataSpace };
+export type LocatedAuth = { space: DataSpace; location: LocationId };
 
 type BoardCaller = {
   appVisibility?: string;
@@ -50,6 +52,14 @@ export async function authorize(request: Request): Promise<Auth | Response> {
   }
   await ensureReady(space);
   return { space };
+}
+
+export async function authorizeBoard(request: Request): Promise<LocatedAuth | Response> {
+  const auth = await authorize(request);
+  if (auth instanceof Response) return auth;
+  const location = locationFromRequest(request);
+  if (!location) return fail("拠点が正しくありません", 400);
+  return { space: auth.space, location };
 }
 
 export async function readJson(request: Request, max = 700_000): Promise<unknown> {

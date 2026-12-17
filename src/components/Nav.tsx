@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { locations, useLocation } from "./LocationProvider";
 
 const links = [
   { href: "/", label: "配置" },
@@ -13,6 +14,7 @@ const links = [
 
 export function Nav() {
   const pathname = usePathname();
+  const { id, setId } = useLocation();
   return (
     <header className="nav">
       <div className="nav-inner">
@@ -29,6 +31,20 @@ export function Nav() {
             );
           })}
         </nav>
+        <div className="loc-tabs" role="tablist" aria-label="拠点">
+          {locations.map((location) => (
+            <button
+              key={location.id}
+              type="button"
+              role="tab"
+              aria-selected={id === location.id}
+              className={id === location.id ? "loc-tab active" : "loc-tab"}
+              onClick={() => setId(location.id)}
+            >
+              {location.name}
+            </button>
+          ))}
+        </div>
       </div>
     </header>
   );

@@ -50,10 +50,43 @@ h3 { font-size: 0.95rem; margin: 0.6rem 0 0.3rem; }
   margin: 0 auto;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 16px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 8px 16px;
   min-height: 56px;
 }
+.loc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+.loc-tab {
+  background: transparent;
+  color: #f6f1e7;
+  border: 1px solid rgba(246, 241, 231, 0.45);
+  border-radius: 999px;
+  min-height: 32px;
+  padding: 4px 12px;
+  font: inherit;
+}
+.loc-tab.active { background: #e7b089; color: #243f38; border-color: #e7b089; }
+.subtabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.subtab {
+  background: var(--card);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  min-height: 36px;
+  padding: 6px 14px;
+  font: inherit;
+}
+.subtab.active { background: var(--header); color: #f6f1e7; border-color: var(--header); }
+.schedule-wrap { overflow-x: auto; margin: 12px 0; }
+.schedule-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.schedule-table th, .schedule-table td { border: 1px solid var(--line); padding: 6px; text-align: center; white-space: nowrap; }
+.stack { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; align-items: flex-start; }
+.warn-list { margin: 8px 0 12px; padding-left: 1.2em; color: var(--muted); }
 .brand {
   color: #f6f1e7;
   text-decoration: none;

@@ -36,6 +36,22 @@ export function formatJaDate(iso: string): string {
   return `${y}年${m}月${d}日（${w}）`;
 }
 
+export function weekdayMon1(iso: string): number | null {
+  if (!isIsoDate(iso)) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  const sun0 = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  if (sun0 === 0 || sun0 === 6) return null;
+  return sun0;
+}
+
+export const weekdayLabels: Record<string, string> = {
+  "1": "月",
+  "2": "火",
+  "3": "水",
+  "4": "木",
+  "5": "金",
+};
+
 export function formatJaTime(now = new Date()): string {
   return new Intl.DateTimeFormat("ja-JP", {
     hour: "2-digit",

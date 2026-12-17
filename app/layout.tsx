@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { LocationProvider } from "@/components/LocationProvider";
 import { Nav } from "@/components/Nav";
 import "./globals.css";
 
@@ -12,8 +13,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="ja">
       <body>
-        <Nav />
-        {children}
+        <LocationProvider>
+          <Nav />
+          {children}
+        </LocationProvider>
       </body>
     </html>
   );

@@ -4,16 +4,18 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
-import { formatJaDate, isIsoDate, todayTokyo } from "@/lib/dates";
+import { formatJaDate, isIsoDate, todayTokyo, weekdayMon1 } from "@/lib/dates";
 import { personLabel } from "@/lib/people";
-import { materializeSlots } from "@/lib/slot-ops";
-import type { Settings, SlotState } from "@/lib/types";
+import { slotsForDay } from "@/lib/slot-ops";
+import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
 import { FloorPlan } from "./FloorPlan";
+import { useLocation } from "./LocationProvider";
 
 export function PrintApp() {
   const params = useSearchParams();
   const dateParam = params.get("date") ?? "";
   const date = isIsoDate(dateParam) ? dateParam : todayTokyo();
+  const { id: locationId, name: locationName, ready } = useLocation();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [slots, setSlots] = useState<Record<string, SlotState>>({});
   const [sample, setSample] = useState(false);
@@ -21,16 +23,22 @@ export function PrintApp() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
+    if (!ready) return;
     let cancel = false;
     setStatus("loading");
     void Promise.all([
       api<{ settings: Settings }>("/api/settings"),
       api<{ slots: Record<string, unknown>; sample: boolean; version: number }>(`/api/days/${date}`),
+      api<{ people: PersonRow[] }>("/api/roster"),
+      api<{ schedule: ScheduleData }>("/api/schedule"),
     ])
-      .then(([settingsRes, dayRes]) => {
+      .then(([settingsRes, dayRes, rosterRes, scheduleRes]) => {
         if (cancel) return;
+        const people = rosterRes.people
+          .filter((person) => person.active && person.kind === "user")
+          .map((person) => ({ id: person.id, name: person.name, number: person.number, kind: person.kind }));
         setSettings(settingsRes.settings);
-        setSlots(materializeSlots(dayRes.slots, settingsRes.settings));
+        setSlots(slotsForDay(dayRes.slots, settingsRes.settings, scheduleRes.schedule, people, weekdayMon1(date)));
         setSample(dayRes.sample);
         setStatus("ready");
       })
@@ -42,7 +50,7 @@ export function PrintApp() {
     return () => {
       cancel = true;
     };
-  }, [date]);
+  }, [date, locationId, ready]);
 
   if (status === "loading" || !settings) {
     if (status === "error") return <p className="error-box">{message}</p>;
@@ -63,7 +71,7 @@ export function PrintApp() {
       <article className="print-sheet">
         <header className="print-head">
           <h1>{settings.facilityName}</h1>
-          <p>{formatJaDate(date)}</p>
+          <p>{locationName} {formatJaDate(date)}</p>
           {sample && <strong className="sample-mark">見本</strong>}
         </header>
         {settings.slots.map((item) => {
