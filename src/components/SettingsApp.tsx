@@ -1,0 +1,304 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { ApiError, api } from "@/lib/client";
+import { defaultSettings } from "@/lib/defaults";
+import { newId } from "@/lib/people";
+import type { Settings, TableConfig, TableZone } from "@/lib/types";
+
+type TableDraft = Omit<TableConfig, "seats"> & { seatText: string };
+
+const zoneLabel: Record<TableZone, string> = {
+  left: "左側",
+  top: "上の列",
+  bottom: "下の列",
+  extra: "下段",
+};
+
+export function SettingsApp() {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [tables, setTables] = useState<TableDraft[]>([]);
+  const [version, setVersion] = useState(0);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    void api<{ settings: Settings; version: number }>("/api/settings")
+      .then((res) => {
+        setSettings(res.settings);
+        setTables(res.settings.tables.map((table) => ({ ...table, seatText: table.seats.join(", ") })));
+        setVersion(res.version);
+        setStatus("ready");
+      })
+      .catch((error: unknown) => {
+        setMessage(error instanceof ApiError ? error.message : "読み込めませんでした");
+        setStatus("error");
+      });
+  }, []);
+
+  if (status === "loading" || !settings) {
+    if (status === "error") return <p className="error-box">{message}</p>;
+    return <p className="loading">読み込んでいます…</p>;
+  }
+
+  function move<T>(list: T[], index: number, dir: -1 | 1): T[] {
+    const next = [...list];
+    const to = index + dir;
+    if (to < 0 || to >= next.length) return list;
+    const [item] = next.splice(index, 1);
+    next.splice(to, 0, item);
+    return next;
+  }
+
+  const save = async () => {
+    const payload: Settings = {
+      ...settings,
+      tables: tables.map((table) => ({
+        id: table.id,
+        label: table.label.trim(),
+        cols: Number(table.cols),
+        zone: table.zone,
+        seats: table.seatText
+          .split(/[^0-9]+/)
+          .filter(Boolean)
+          .map((item) => Number(item)),
+      })),
+    };
+    try {
+      const saved = await api<{ version: number }>("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ settings: payload, version }),
+      });
+      setVersion(saved.version);
+      setMessage("保存しました。配置画面を開き直すと卓と時間帯に反映されます。");
+    } catch (error) {
+      setMessage(error instanceof ApiError ? error.message : "保存できませんでした");
+    }
+  }
+
+  const reset = () => {
+    const base = defaultSettings();
+    setSettings({ ...base, demo: settings.demo, facilityName: settings.facilityName });
+    setTables(base.tables.map((table) => ({ ...table, seatText: table.seats.join(", ") })));
+    setMessage("初期の卓・時間・作業場所に戻しました。保存するまで確定しません。");
+  }
+
+  return (
+    <div className="page settings-page">
+      <h1>設定</h1>
+      <p className="lead">
+        時間帯、卓、作業場所の初期名、メモ欄を変えられます。すでに記録した日の作業場所名や配置は、その日の画面で個別に残ります。卓の並びは全日程で共通です。
+      </p>
+      {message && <p className="notice">{message}</p>}
+
+      <section className="panel">
+        <h2>表示名</h2>
+        <input
+          className="text wide"
+          value={settings.facilityName}
+          maxLength={40}
+          onChange={(event) => setSettings({ ...settings, facilityName: event.target.value })}
+          aria-label="表示名"
+        />
+      </section>
+
+      <section className="panel">
+        <h2>時間帯</h2>
+        {settings.slots.map((slot, index) => (
+          <div key={slot.id} className="edit-line">
+            <input
+              value={slot.label}
+              maxLength={40}
+              aria-label="時間帯"
+              onChange={(event) => {
+                const slots = settings.slots.map((item) => (item.id === slot.id ? { ...item, label: event.target.value } : item));
+                setSettings({ ...settings, slots });
+              }}
+            />
+            <button type="button" className="btn small" onClick={() => setSettings({ ...settings, slots: move(settings.slots, index, -1) })}>
+              上へ
+            </button>
+            <button type="button" className="btn small" onClick={() => setSettings({ ...settings, slots: move(settings.slots, index, 1) })}>
+              下へ
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={settings.slots.length <= 1}
+              onClick={() => setSettings({ ...settings, slots: settings.slots.filter((item) => item.id !== slot.id) })}
+            >
+              削除
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="btn"
+          onClick={() => setSettings({ ...settings, slots: [...settings.slots, { id: newId("slot"), label: "新しい時間" }] })}
+        >
+          時間帯を追加
+        </button>
+        <p className="muted">時間帯を削除すると、その時間の記録は配置画面に出なくなります。</p>
+      </section>
+
+      <section className="panel">
+        <h2>卓と座席</h2>
+        <p className="muted">座席番号は左上から右へ、その次の行へ、の順です。A卓の初期値は 1, 6, 2, 5, 3, 4（1と6が最上段）です。</p>
+        {tables.map((table, index) => (
+          <div key={table.id} className="table-edit">
+            <input
+              value={table.label}
+              maxLength={20}
+              aria-label="卓の名前"
+              onChange={(event) => setTables(tables.map((item) => (item.id === table.id ? { ...item, label: event.target.value } : item)))}
+            />
+            <label>
+              列
+              <input
+                className="num"
+                type="number"
+                min={1}
+                max={6}
+                value={table.cols}
+                onChange={(event) =>
+                  setTables(tables.map((item) => (item.id === table.id ? { ...item, cols: Number(event.target.value) } : item)))
+                }
+              />
+            </label>
+            <label>
+              位置
+              <select
+                value={table.zone}
+                onChange={(event) =>
+                  setTables(
+                    tables.map((item) =>
+                      item.id === table.id ? { ...item, zone: event.target.value as TableZone } : item,
+                    ),
+                  )
+                }
+              >
+                {Object.entries(zoneLabel).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <input
+              className="seat-text"
+              value={table.seatText}
+              aria-label="座席番号"
+              onChange={(event) =>
+                setTables(tables.map((item) => (item.id === table.id ? { ...item, seatText: event.target.value } : item)))
+              }
+            />
+            <button type="button" className="btn small" onClick={() => setTables(move(tables, index, -1))}>
+              上へ
+            </button>
+            <button type="button" className="btn small" onClick={() => setTables(move(tables, index, 1))}>
+              下へ
+            </button>
+            <button type="button" className="btn small" onClick={() => setTables(tables.filter((item) => item.id !== table.id))}>
+              削除
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="btn"
+          onClick={() =>
+            setTables([...tables, { id: newId("t"), label: "新しい卓", cols: 2, zone: "extra", seatText: "" }])
+          }
+        >
+          卓を追加
+        </button>
+      </section>
+
+      <section className="panel">
+        <h2>作業場所の初期名</h2>
+        <p className="muted">新しく開く時間帯の初期値です。各時間の名前は配置画面でその場で変えられます。</p>
+        {settings.areas.map((area, index) => (
+          <div key={area.id} className="edit-line">
+            <input
+              value={area.name}
+              maxLength={40}
+              aria-label="作業場所"
+              onChange={(event) => {
+                const areas = settings.areas.map((item) => (item.id === area.id ? { ...item, name: event.target.value } : item));
+                setSettings({ ...settings, areas });
+              }}
+            />
+            <button type="button" className="btn small" onClick={() => setSettings({ ...settings, areas: move(settings.areas, index, -1) })}>
+              上へ
+            </button>
+            <button type="button" className="btn small" onClick={() => setSettings({ ...settings, areas: move(settings.areas, index, 1) })}>
+              下へ
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => setSettings({ ...settings, areas: settings.areas.filter((item) => item.id !== area.id) })}
+            >
+              削除
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="btn"
+          onClick={() =>
+            setSettings({ ...settings, areas: [...settings.areas, { id: newId("area"), name: "新しい作業場所" }] })
+          }
+        >
+          作業場所を追加
+        </button>
+      </section>
+
+      <section className="panel">
+        <h2>メモ欄の初期名</h2>
+        {settings.notes.map((note, index) => (
+          <div key={note.id} className="edit-line">
+            <input
+              value={note.label}
+              maxLength={30}
+              aria-label="メモ欄"
+              onChange={(event) => {
+                const notes = settings.notes.map((item) => (item.id === note.id ? { ...item, label: event.target.value } : item));
+                setSettings({ ...settings, notes });
+              }}
+            />
+            <button type="button" className="btn small" onClick={() => setSettings({ ...settings, notes: move(settings.notes, index, -1) })}>
+              上へ
+            </button>
+            <button type="button" className="btn small" onClick={() => setSettings({ ...settings, notes: move(settings.notes, index, 1) })}>
+              下へ
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => setSettings({ ...settings, notes: settings.notes.filter((item) => item.id !== note.id) })}
+            >
+              削除
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="btn"
+          onClick={() => setSettings({ ...settings, notes: [...settings.notes, { id: newId("note"), label: "メモ" }] })}
+        >
+          メモ欄を追加
+        </button>
+      </section>
+
+      <div className="save-bar">
+        <button type="button" className="btn primary" onClick={() => void save()}>
+          保存する
+        </button>
+        <button type="button" className="btn" onClick={reset}>
+          初期の配置に戻す
+        </button>
+      </div>
+    </div>
+  );
+}
