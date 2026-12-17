@@ -15,11 +15,10 @@ type BoardCaller = {
   ownerTeamId?: number;
 };
 
-// The published app is public: visitors arrive with no sign-in header, and they
-// share one board. A private or team token is still checked, so a bad token is
-// refused. Preview hosts use a separate data space when the token says so.
+// Signed-in people share one board: a private app's invited people, and a team
+// app's members, admins, and admitted keys. A request with no sign-in is refused.
+// Preview hosts use a separate data space when the token says so.
 export function callerMayUseBoard(identity: BoardCaller): boolean {
-  if (identity.appVisibility === "public") return true;
   if (identity.appVisibility === "team") {
     return !(requireTeamRole(identity, ["admin", "member", "service"]) instanceof Response);
   }
@@ -32,7 +31,7 @@ export function callerMayUseBoard(identity: BoardCaller): boolean {
 }
 
 export function boardSpace(identity: BoardCaller & { verified: boolean; reason?: string; stage?: string }): DataSpace | null {
-  if (!identity.verified) return identity.reason === "missing_header" ? "production" : null;
+  if (!identity.verified) return null;
   if (!callerMayUseBoard(identity)) return null;
   return identity.stage === "preview" ? "preview" : "production";
 }
@@ -40,7 +39,7 @@ export function boardSpace(identity: BoardCaller & { verified: boolean; reason?:
 export async function authorize(request: Request): Promise<Auth | Response> {
   const identity = await getIdentity(request);
   const space = boardSpace(identity);
-  if (!space) return fail("記録を見る権限がありません", identity.verified ? 403 : 401);
+  if (!space) return fail(identity.verified ? "記録を見る権限がありません" : "サインインが必要です", identity.verified ? 403 : 401);
   if (request.method !== "GET" && request.method !== "HEAD") {
     const site = request.headers.get("sec-fetch-site");
     if (site && site !== "same-origin" && site !== "none") return fail("拒否しました", 403);
