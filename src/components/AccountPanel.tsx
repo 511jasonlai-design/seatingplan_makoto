@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
 import { useAuth } from "./AuthGate";
 
-type Account = { id: string; username: string };
+type Account = { id: string; username: string; role: "admin" | "user" };
 
 export function AccountPanel() {
-  const { username } = useAuth();
+  const { username, role } = useAuth();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [message, setMessage] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
@@ -16,6 +16,7 @@ export function AccountPanel() {
   const [newName, setNewName] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newConfirm, setNewConfirm] = useState("");
+  const [resets, setResets] = useState<Record<string, string>>({});
 
   async function reload() {
     const res = await api<{ accounts: Account[] }>("/api/auth/accounts");
@@ -23,10 +24,11 @@ export function AccountPanel() {
   }
 
   useEffect(() => {
+    if (role !== "admin") return;
     void reload().catch((error: unknown) => {
       setMessage(error instanceof ApiError ? error.message : "アカウントを読み込めませんでした");
     });
-  }, []);
+  }, [role]);
 
   async function changePassword(event: React.FormEvent) {
     event.preventDefault();
@@ -80,23 +82,27 @@ export function AccountPanel() {
     }
   }
 
+  async function reset(account: Account) {
+    const password = resets[account.id] ?? "";
+    try {
+      await api(`/api/auth/accounts/${account.id}/password`, {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      });
+      setResets((current) => ({ ...current, [account.id]: "" }));
+      setMessage("パスワードを再設定しました");
+    } catch (error) {
+      setMessage(error instanceof ApiError ? error.message : "再設定できませんでした");
+    }
+  }
+
   return (
     <section className="panel">
       <h2>アカウント</h2>
-      <p className="muted">ログイン中: {username}。パスワードの変更と、ほかの人のアカウント追加ができます。</p>
+      <p className="muted">
+        ログイン中: {username}（{role === "admin" ? "管理者" : "一般"}）
+      </p>
       {message && <p className="notice">{message}</p>}
-      <ul className="account-list">
-        {accounts.map((account) => (
-          <li key={account.id}>
-            <span>{account.username}</span>
-            {account.username !== username && (
-              <button type="button" className="btn small" onClick={() => void remove(account)}>
-                削除
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
       <form className="stack" onSubmit={(event) => void changePassword(event)}>
         <h3>パスワードを変更</h3>
         <input
@@ -137,46 +143,80 @@ export function AccountPanel() {
           パスワードを変更
         </button>
       </form>
-      <form className="stack" onSubmit={(event) => void addAccount(event)}>
-        <h3>アカウントを追加</h3>
-        <input
-          className="text"
-          value={newName}
-          onChange={(event) => setNewName(event.target.value)}
-          autoComplete="off"
-          placeholder="ユーザー名"
-          aria-label="追加するユーザー名"
-          required
-          maxLength={32}
-        />
-        <input
-          className="text"
-          type="password"
-          value={newPassword}
-          onChange={(event) => setNewPassword(event.target.value)}
-          autoComplete="new-password"
-          placeholder="パスワード"
-          aria-label="追加するパスワード"
-          required
-          minLength={8}
-          maxLength={72}
-        />
-        <input
-          className="text"
-          type="password"
-          value={newConfirm}
-          onChange={(event) => setNewConfirm(event.target.value)}
-          autoComplete="new-password"
-          placeholder="パスワード（確認）"
-          aria-label="追加するパスワードの確認"
-          required
-          minLength={8}
-          maxLength={72}
-        />
-        <button type="submit" className="btn">
-          追加する
-        </button>
-      </form>
+      {role === "admin" && (
+        <>
+          <ul className="account-list">
+            {accounts.map((account) => (
+              <li key={account.id}>
+                <span>
+                  {account.username}（{account.role === "admin" ? "管理者" : "一般"}）
+                </span>
+                {account.username !== username && (
+                  <span className="account-actions">
+                    <input
+                      className="text"
+                      type="password"
+                      value={resets[account.id] ?? ""}
+                      onChange={(event) => setResets((current) => ({ ...current, [account.id]: event.target.value }))}
+                      autoComplete="new-password"
+                      placeholder="新しいパスワード"
+                      aria-label={`${account.username} の新しいパスワード`}
+                      minLength={8}
+                      maxLength={72}
+                    />
+                    <button type="button" className="btn small" onClick={() => void reset(account)}>
+                      再設定
+                    </button>
+                    <button type="button" className="btn small" onClick={() => void remove(account)}>
+                      削除
+                    </button>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <form className="stack" onSubmit={(event) => void addAccount(event)}>
+            <h3>アカウントを追加</h3>
+            <input
+              className="text"
+              value={newName}
+              onChange={(event) => setNewName(event.target.value)}
+              autoComplete="off"
+              placeholder="ユーザー名"
+              aria-label="追加するユーザー名"
+              required
+              maxLength={32}
+            />
+            <input
+              className="text"
+              type="password"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              autoComplete="new-password"
+              placeholder="パスワード"
+              aria-label="追加するパスワード"
+              required
+              minLength={8}
+              maxLength={72}
+            />
+            <input
+              className="text"
+              type="password"
+              value={newConfirm}
+              onChange={(event) => setNewConfirm(event.target.value)}
+              autoComplete="new-password"
+              placeholder="パスワード（確認）"
+              aria-label="追加するパスワードの確認"
+              required
+              minLength={8}
+              maxLength={72}
+            />
+            <button type="submit" className="btn">
+              追加する
+            </button>
+          </form>
+        </>
+      )}
     </section>
   );
 }

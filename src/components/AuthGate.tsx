@@ -3,7 +3,8 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
 
-type AuthValue = { username: string; logout: () => Promise<void> };
+type Role = "admin" | "user";
+type AuthValue = { username: string; role: Role; logout: () => Promise<void> };
 
 const AuthContext = createContext<AuthValue | null>(null);
 
@@ -14,20 +15,22 @@ export function useAuth(): AuthValue {
 }
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
-  const [phase, setPhase] = useState<"loading" | "setup" | "login" | "ready">("loading");
+  const [phase, setPhase] = useState<"loading" | "login" | "ready">("loading");
   const [username, setUsername] = useState("");
+  const [role, setRole] = useState<Role>("user");
 
   useEffect(() => {
     let cancel = false;
-    void api<{ setupRequired: boolean; username: string | null }>("/api/auth/session")
+    void api<{ username: string | null; role?: Role }>("/api/auth/session")
       .then((res) => {
         if (cancel) return;
         if (res.username) {
           setUsername(res.username);
+          setRole(res.role === "admin" ? "admin" : "user");
           setPhase("ready");
           return;
         }
-        setPhase(res.setupRequired ? "setup" : "login");
+        setPhase("login");
       })
       .catch(() => {
         if (!cancel) setPhase("login");
@@ -40,47 +43,48 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   async function logout() {
     await api("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
     setUsername("");
+    setRole("user");
     setPhase("login");
   }
 
   if (phase === "loading") return <p className="loading">読み込んでいます…</p>;
-  if (phase === "setup" || phase === "login") {
+  if (phase === "login") {
     return (
-      <AuthForm
-        mode={phase}
-        onDone={(name) => {
+      <LoginForm
+        onDone={(name, nextRole) => {
           setUsername(name);
+          setRole(nextRole);
           setPhase("ready");
         }}
       />
     );
   }
 
-  return <AuthContext.Provider value={{ username, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ username, role, logout }}>{children}</AuthContext.Provider>;
 }
 
-function AuthForm({ mode, onDone }: { mode: "setup" | "login"; onDone: (username: string) => void }) {
+function LoginForm({ onDone }: { onDone: (username: string, role: Role) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [setupCode, setSetupCode] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const setup = mode === "setup";
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (setup && password !== confirm) {
+    if (setupCode && password !== confirm) {
       setMessage("確認用のパスワードが一致しません");
       return;
     }
     setBusy(true);
     setMessage("");
     try {
-      const res = await api<{ username: string }>(setup ? "/api/auth/setup" : "/api/auth/login", {
+      const res = await api<{ username: string; role?: Role }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, setupCode }),
       });
-      onDone(res.username);
+      onDone(res.username, res.role === "admin" ? "admin" : "user");
     } catch (error) {
       setMessage(error instanceof ApiError ? error.message : "送信できませんでした");
     } finally {
@@ -91,12 +95,8 @@ function AuthForm({ mode, onDone }: { mode: "setup" | "login"; onDone: (username
   return (
     <div className="auth-wrap">
       <form className="auth-card" onSubmit={(event) => void submit(event)}>
-        <h1>{setup ? "初期設定" : "ログイン"}</h1>
-        <p className="muted">
-          {setup
-            ? "最初の管理者アカウントを作ります。この画面は、アカウントがまだ無いときだけ出ます。"
-            : "ユーザー名とパスワードを入力してください。"}
-        </p>
+        <h1>ログイン</h1>
+        <p className="muted">ユーザー名とパスワードを入力してください。</p>
         <label>
           ユーザー名
           <input
@@ -115,13 +115,25 @@ function AuthForm({ mode, onDone }: { mode: "setup" | "login"; onDone: (username
             type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            autoComplete={setup ? "new-password" : "current-password"}
+            autoComplete="current-password"
             required
             minLength={8}
             maxLength={72}
           />
         </label>
-        {setup && (
+        <details>
+          <summary>初めて使う</summary>
+          <label>
+            初期設定コード
+            <input
+              className="text"
+              type="password"
+              value={setupCode}
+              onChange={(event) => setSetupCode(event.target.value)}
+              autoComplete="off"
+              aria-label="初期設定コード"
+            />
+          </label>
           <label>
             パスワード（確認）
             <input
@@ -130,15 +142,15 @@ function AuthForm({ mode, onDone }: { mode: "setup" | "login"; onDone: (username
               value={confirm}
               onChange={(event) => setConfirm(event.target.value)}
               autoComplete="new-password"
-              required
-              minLength={8}
+              aria-label="パスワードの確認"
               maxLength={72}
             />
           </label>
-        )}
+          <p className="muted">初期設定コードは、アプリの秘密情報の画面にあります。2回目からはユーザー名とパスワードだけでログインします。</p>
+        </details>
         {message && <p className="error-box">{message}</p>}
         <button type="submit" className="btn primary" disabled={busy}>
-          {setup ? "アカウントを作る" : "ログイン"}
+          ログイン
         </button>
       </form>
     </div>

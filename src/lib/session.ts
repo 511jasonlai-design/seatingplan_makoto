@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { sql, withTransaction } from "./db";
+import { sql, withTransaction, type Query } from "./db";
+import { insertLoginFailure, loginIsLimited, pruneAndCount } from "./login-limit";
 import { newId } from "./people";
 import {
   checkPassword,
@@ -15,7 +16,21 @@ const COOKIE = "zaseki_session";
 const SESSION_SECONDS = 14 * 24 * 60 * 60;
 const MAX_ACCOUNTS = 50;
 
-export type Account = { id: string; username: string };
+export type Role = "admin" | "user";
+export type Account = { id: string; username: string; role: Role };
+
+export function sessionView(account: Account | null): { username: string | null; role?: Role } {
+  if (!account) return { username: null };
+  return { username: account.username, role: account.role };
+}
+
+export function isAdmin(account: Account): boolean {
+  return account.role === "admin";
+}
+
+function asRole(value: string): Role {
+  return value === "admin" ? "admin" : "user";
+}
 
 export function newSessionToken(): string {
   return randomBytes(32).toString("base64url");
@@ -65,16 +80,11 @@ export function clientAddress(request: Request): string {
   return raw.slice(0, 80);
 }
 
-export async function accountCount(): Promise<number> {
-  const rows = await sql<{ n: number }>(`select count(*)::int as n from accounts`);
-  return Number(rows[0]?.n ?? 0);
-}
-
 export async function accountFromRequest(request: Request): Promise<Account | null> {
   const token = readCookie(request);
   if (!token || token.length < 20) return null;
-  const rows = await sql<{ id: string; username: string; expires_at: string }>(
-    `select a.id, a.username, s.expires_at
+  const rows = await sql<{ id: string; username: string; role: string; expires_at: string }>(
+    `select a.id, a.username, a.role, s.expires_at
      from sessions s
      join accounts a on a.id = s.account_id
      where s.token_hash = $1 and s.expires_at > now()`,
@@ -86,7 +96,16 @@ export async function accountFromRequest(request: Request): Promise<Account | nu
   if (Number.isFinite(expires) && expires - Date.now() < 7 * 24 * 60 * 60 * 1000) {
     await sql(`update sessions set expires_at = now() + interval '14 days' where token_hash = $1`, [hashToken(token)]);
   }
-  return { id: account.id, username: account.username };
+  return { id: account.id, username: account.username, role: asRole(account.role) };
+}
+
+export async function loginBlocked(usernameKey: string, ip: string): Promise<boolean> {
+  const counts = await pruneAndCount(sql, usernameKey, ip);
+  return loginIsLimited(counts.user, counts.ip);
+}
+
+export async function recordLoginFailure(usernameKey: string, ip: string): Promise<void> {
+  await insertLoginFailure(sql, usernameKey.slice(0, 40), ip.slice(0, 80));
 }
 
 export async function createAccount(usernameInput: string, password: string): Promise<Account> {
@@ -104,17 +123,17 @@ export async function createAccount(usernameInput: string, password: string): Pr
   const hash = await hashPassword(password);
   try {
     await sql(
-      `insert into accounts (id, username, username_key, password_hash) values ($1, $2, $3, $4)`,
+      `insert into accounts (id, username, username_key, password_hash, role) values ($1, $2, $3, $4, 'user')`,
       [id, username, usernameKey(username), hash],
     );
   } catch (error) {
     if (isUnique(error)) throw new ValidationError("そのユーザー名は使われています");
     throw error;
   }
-  return { id, username };
+  return { id, username, role: "user" };
 }
 
-export async function createFirstAccount(usernameInput: string, password: string): Promise<Account> {
+export async function createFirstAccount(usernameInput: string, password: string): Promise<Account | null> {
   const usernameError = checkUsername(usernameInput);
   if (usernameError) throw new ValidationError(usernameError);
   const passwordError = checkPassword(password);
@@ -125,32 +144,38 @@ export async function createFirstAccount(usernameInput: string, password: string
   }
   const hash = await hashPassword(password);
   const id = newId("acct");
-  return withTransaction(async (query) => {
-    await query(`select pg_advisory_xact_lock(7272742)`);
-    const totals = await query<{ n: number }>(`select count(*)::int as n from accounts`);
-    if (Number(totals[0]?.n ?? 0) > 0) throw new ValidationError("初期設定は済んでいます");
-    await query(`insert into accounts (id, username, username_key, password_hash) values ($1, $2, $3, $4)`, [
-      id,
-      username,
-      usernameKey(username),
-      hash,
-    ]);
-    return { id, username };
-  });
+  return withTransaction((query) => insertFirstAdmin(query, { id, username, passwordHash: hash }));
+}
+
+export async function insertFirstAdmin(
+  query: Query,
+  row: { id: string; username: string; passwordHash: string },
+): Promise<Account | null> {
+  await query(`select pg_advisory_xact_lock(7272742)`);
+  const totals = await query<{ n: number }>(`select count(*)::int as n from accounts`);
+  if (Number(totals[0]?.n ?? 0) > 0) return null;
+  await query(
+    `insert into accounts (id, username, username_key, password_hash, role) values ($1, $2, $3, $4, 'admin')`,
+    [row.id, row.username, usernameKey(row.username), row.passwordHash],
+  );
+  return { id: row.id, username: row.username, role: "admin" };
 }
 
 export async function loginAccount(usernameInput: string, password: string): Promise<Account | null> {
   const username = usernameInput.trim();
-  if (!username || !password) return null;
-  const rows = await sql<{ id: string; username: string; password_hash: string }>(
-    `select id, username, password_hash from accounts where username_key = $1`,
+  if (!username || !password) {
+    await dummyPasswordCheck(password || "unused");
+    return null;
+  }
+  const rows = await sql<{ id: string; username: string; role: string; password_hash: string }>(
+    `select id, username, role, password_hash from accounts where username_key = $1`,
     [usernameKey(username)],
   );
   const account = rows[0];
   const ok = account ? await verifyPassword(password, account.password_hash) : false;
   if (!account) await dummyPasswordCheck(password);
   if (!account || !ok) return null;
-  return { id: account.id, username: account.username };
+  return { id: account.id, username: account.username, role: asRole(account.role) };
 }
 
 export async function openSession(accountId: string): Promise<string> {
@@ -188,13 +213,39 @@ export async function changePassword(accountId: string, currentPassword: string,
 }
 
 export async function listAccounts(): Promise<Account[]> {
-  return sql<Account>(`select id, username from accounts order by created_at, username`);
+  const rows = await sql<{ id: string; username: string; role: string }>(
+    `select id, username, role from accounts order by created_at, username`,
+  );
+  return rows.map((row) => ({ id: row.id, username: row.username, role: asRole(row.role) }));
 }
 
 export async function deleteAccount(id: string, currentId: string): Promise<void> {
   if (id === currentId) throw new ValidationError("自分のアカウントはここから削除できません");
-  const rows = await sql(`delete from accounts where id = $1 returning id`, [id]);
-  if (rows.length === 0) throw new ValidationError("そのアカウントはありません");
+  await withTransaction(async (query) => {
+    await query(`select pg_advisory_xact_lock(7272743)`);
+    const rows = await query<{ role: string }>(`select role from accounts where id = $1`, [id]);
+    const target = rows[0];
+    if (!target) throw new ValidationError("そのアカウントはありません");
+    if (target.role === "admin") {
+      const counts = await query<{ n: number }>(`select count(*)::int as n from accounts where role = 'admin'`);
+      if (Number(counts[0]?.n ?? 0) <= 1) throw new ValidationError("最後の管理者は削除できません");
+    }
+    await query(`delete from accounts where id = $1`, [id]);
+  });
+}
+
+export async function resetPassword(targetId: string, nextPassword: string): Promise<void> {
+  const passwordError = checkPassword(nextPassword);
+  if (passwordError) throw new ValidationError(passwordError);
+  const rows = await sql<{ username: string }>(`select username from accounts where id = $1`, [targetId]);
+  const account = rows[0];
+  if (!account) throw new ValidationError("そのアカウントはありません");
+  if (usernameKey(account.username) === usernameKey(nextPassword)) {
+    throw new ValidationError("パスワードはユーザー名と別にしてください");
+  }
+  const hash = await hashPassword(nextPassword);
+  await sql(`update accounts set password_hash = $1 where id = $2`, [hash, targetId]);
+  await sql(`delete from sessions where account_id = $1`, [targetId]);
 }
 
 function isUnique(error: unknown): boolean {
