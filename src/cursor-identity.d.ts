@@ -14,6 +14,10 @@ declare module "../../cursor/identity.js" {
     simulated?: boolean;
   };
 
+  export function getIdentity(
+    request: Request,
+  ): Promise<IdentityOk | { verified: false; reason: string }>;
+
   export function requireIdentity(
     request: Request,
     options?: { onFailure?: "throw" },
