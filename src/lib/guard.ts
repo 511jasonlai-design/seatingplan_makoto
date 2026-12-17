@@ -1,4 +1,4 @@
-import { requireIdentity } from "../../cursor/identity.js";
+import { requireIdentity, requireTeamRole } from "../../cursor/identity.js";
 import { ensureReady } from "./seed";
 import type { DataSpace } from "./types";
 import { ValidationError } from "./validate";
@@ -6,11 +6,34 @@ import { fail } from "./http";
 
 export type Auth = { space: DataSpace };
 
-// One shared board for every signed-in viewer the app gate admits.
+type BoardCaller = {
+  appVisibility?: string;
+  kind?: string;
+  teamRole?: string;
+  userId?: number;
+  ownerUserId?: number;
+  ownerTeamId?: number;
+};
+
+// One shared board for the people a private app invites, and for a team app's
+// members, admins, and admitted keys. A public caller is refused.
 // Preview hosts use a separate data space so they do not read or write production rows.
+export function callerMayUseBoard(identity: BoardCaller): boolean {
+  if (identity.appVisibility === "team") {
+    return !(requireTeamRole(identity, ["admin", "member", "service"]) instanceof Response);
+  }
+  if (identity.appVisibility !== "private") return false;
+  if (identity.kind === "person") return typeof identity.userId === "number";
+  if (identity.kind === "key") {
+    return typeof identity.ownerUserId === "number" || typeof identity.ownerTeamId === "number";
+  }
+  return false;
+}
+
 export async function authorize(request: Request): Promise<Auth | Response> {
   const identity = await requireIdentity(request);
   if (identity instanceof Response) return identity;
+  if (!callerMayUseBoard(identity)) return fail("記録を見る権限がありません", 403);
   if (request.method !== "GET" && request.method !== "HEAD") {
     const site = request.headers.get("sec-fetch-site");
     if (site && site !== "same-origin" && site !== "none") return fail("拒否しました", 403);

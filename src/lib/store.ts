@@ -1,5 +1,6 @@
 import { sql, withTransaction, type Query } from "./db";
 import { isIsoDate } from "./dates";
+import { allowBurst, MAX_DAY_RECORDS, MAX_PEOPLE } from "./limits";
 import { asBool, asNumber, asRecord } from "./json";
 import { newId } from "./people";
 import { parseRosterText } from "./parse-roster";
@@ -80,6 +81,8 @@ export async function createPerson(
   const name = cleanName(input.name);
   if (!name) throw new ValidationError("名前を入力してください");
   if (input.kind === "user" && input.number == null) throw new ValidationError("利用者の番号を入力してください");
+  const totals = await sql<{ n: unknown }>(`select count(*)::int as n from people where space = $1`, [space]);
+  if (asNumber(totals[0]?.n) >= MAX_PEOPLE) throw new ValidationError("名簿は2000人までです");
   const id = newId("p");
   const orderRows = await sql<{ next: unknown }>(
     `select coalesce(max(sort_order), 0) + 1 as next from people where space = $1`,
@@ -154,6 +157,9 @@ export async function importPeople(
 ): Promise<{ inserted: number; updated: number; deactivated: number; warnings: string[] }> {
   const parsed = parseRosterText(text);
   if (parsed.people.length === 0) throw new ValidationError("取り込める名前がありません");
+  if (!allowBurst(`import:${space}:${kind}`, 10, 60_000)) {
+    throw new ValidationError("取り込みが続いています。少し待ってからもう一度お試しください");
+  }
   return withTransaction(async (query) => {
     const existing = (
       await query<PersonDb>(
@@ -165,6 +171,15 @@ export async function importPeople(
     let inserted = 0;
     let updated = 0;
     let order = existing.reduce((max, person) => Math.max(max, person.sortOrder), 0);
+    const totals = await query<{ n: unknown }>(`select count(*)::int as n from people where space = $1`, [space]);
+    const adding = parsed.people.filter((person) => {
+      const match =
+        person.number != null
+          ? existing.find((row) => row.number === person.number)
+          : existing.find((row) => row.name === person.name);
+      return !match;
+    }).length;
+    if (asNumber(totals[0]?.n) + adding > MAX_PEOPLE) throw new ValidationError("名簿は2000人までです");
     for (const person of parsed.people) {
       const match =
         person.number != null
@@ -278,12 +293,24 @@ export async function saveDay(
   const sample = existing.length > 0 && asRecord(existing[0].data).sample === true;
   const payload = JSON.stringify({ sample, slots });
   if (existing.length === 0) {
+    if (!allowBurst(`day:${space}`, 30, 60_000)) {
+      throw new ValidationError("新しい日付の保存が続いています。少し待ってからもう一度お試しください");
+    }
     try {
       const inserted = await sql<{ version: unknown }>(
-        `insert into day_records (space, day, data, version) values ($1, $2::date, $3::jsonb, 1) returning version`,
-        [space, date, payload],
+        `insert into day_records (space, day, data, version)
+         select $1, $2::date, $3::jsonb, 1
+         where (select count(*) from day_records where space = $1) < $4
+         returning version`,
+        [space, date, payload, MAX_DAY_RECORDS],
       );
-      return { version: asNumber(inserted[0].version) };
+      if (inserted.length > 0) return { version: asNumber(inserted[0].version) };
+      const raced = await sql<{ version: unknown }>(
+        `select version from day_records where space = $1 and day = $2::date`,
+        [space, date],
+      );
+      if (raced.length === 0) throw new ValidationError("保存できる日数の上限に達しました");
+      if (!force) return { conflict: true };
     } catch (error) {
       if (!isUnique(error) || !force) {
         if (isUnique(error)) return { conflict: true };
