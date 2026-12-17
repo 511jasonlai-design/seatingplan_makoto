@@ -1,0 +1,106 @@
+"use client";
+
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { ApiError, api } from "@/lib/client";
+import { formatJaDate, isIsoDate, todayTokyo } from "@/lib/dates";
+import { personLabel } from "@/lib/people";
+import { materializeSlots } from "@/lib/slot-ops";
+import type { Settings, SlotState } from "@/lib/types";
+import { FloorPlan } from "./FloorPlan";
+
+export function PrintApp() {
+  const params = useSearchParams();
+  const dateParam = params.get("date") ?? "";
+  const date = isIsoDate(dateParam) ? dateParam : todayTokyo();
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [slots, setSlots] = useState<Record<string, SlotState>>({});
+  const [sample, setSample] = useState(false);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    let cancel = false;
+    setStatus("loading");
+    void Promise.all([
+      api<{ settings: Settings }>("/api/settings"),
+      api<{ slots: Record<string, unknown>; sample: boolean; version: number }>(`/api/days/${date}`),
+    ])
+      .then(([settingsRes, dayRes]) => {
+        if (cancel) return;
+        setSettings(settingsRes.settings);
+        setSlots(materializeSlots(dayRes.slots, settingsRes.settings));
+        setSample(dayRes.sample);
+        setStatus("ready");
+      })
+      .catch((error: unknown) => {
+        if (cancel) return;
+        setMessage(error instanceof ApiError ? error.message : "読み込めませんでした");
+        setStatus("error");
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [date]);
+
+  if (status === "loading" || !settings) {
+    if (status === "error") return <p className="error-box">{message}</p>;
+    return <p className="loading">読み込んでいます…</p>;
+  }
+
+  return (
+    <div className="print-page">
+      <div className="no-print print-tools">
+        <Link href={`/?date=${date}`} className="btn">
+          配置に戻る
+        </Link>
+        <button type="button" className="btn primary" onClick={() => window.print()}>
+          印刷する
+        </button>
+        <span className="muted">A4縦。ブラウザの印刷で余白を「なし」か「最小」にすると紙面に近くなります。</span>
+      </div>
+      <article className="print-sheet">
+        <header className="print-head">
+          <h1>{settings.facilityName}</h1>
+          <p>{formatJaDate(date)}</p>
+          {sample && <strong className="sample-mark">見本</strong>}
+        </header>
+        {settings.slots.map((item) => {
+          const slot = slots[item.id];
+          if (!slot) return null;
+          const notes = slot.notes.filter((note) => note.value.trim());
+          return (
+            <section key={item.id} className="print-slot">
+              <div className="print-slot-head">
+                <strong>{item.label}</strong>
+                <span>職員: {slot.staffOnDuty.map((person) => person.name).join("、") || "—"}</span>
+                {notes.map((note) => (
+                  <span key={note.id}>
+                    {note.label}: {note.value}
+                  </span>
+                ))}
+              </div>
+              <FloorPlan tables={settings.tables} seats={slot.seats} mode="print" />
+              <div className="print-areas">
+                {slot.areas.map((area) => (
+                  <div key={area.id} className="print-area">
+                    <b>{area.name}</b>
+                    {area.tanto && <span>担当 {area.tanto}</span>}
+                    <span>{area.people.map((person) => personLabel(person)).join("、")}</span>
+                    {area.staff.length > 0 && <span>職員 {area.staff.map((person) => person.name).join("、")}</span>}
+                  </div>
+                ))}
+              </div>
+              <div className="print-foot">
+                <span>相談: {slot.consultation.map((person) => personLabel(person)).join("、") || "—"}</span>
+                <span>欠席: {slot.absent.map((person) => personLabel(person)).join("、") || "—"}</span>
+                {slot.memo.trim() && <span>メモ: {slot.memo}</span>}
+              </div>
+            </section>
+          );
+        })}
+      </article>
+    </div>
+  );
+}
