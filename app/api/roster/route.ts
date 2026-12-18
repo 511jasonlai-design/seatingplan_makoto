@@ -1,4 +1,4 @@
-import { authorize, readJson } from "@/lib/guard";
+import { authorizeBoard, readJson } from "@/lib/guard";
 import { fail, json, run } from "@/lib/http";
 import { createPerson, listPeople } from "@/lib/store";
 import { ValidationError, cleanName } from "@/lib/validate";
@@ -8,22 +8,22 @@ export const dynamic = "force-dynamic";
 
 export function GET(request: Request) {
   return run(async () => {
-    const auth = await authorize(request);
+    const auth = await authorizeBoard(request);
     if (auth instanceof Response) return auth;
-    const people = await listPeople(auth.space);
+    const people = await listPeople(auth.space, auth.location);
     return json({ people });
   });
 }
 
 export function POST(request: Request) {
   return run(async () => {
-    const auth = await authorize(request);
+    const auth = await authorizeBoard(request);
     if (auth instanceof Response) return auth;
     const body = (await readJson(request)) as { kind?: unknown; name?: unknown; number?: unknown };
     const kind = body.kind === "staff" ? "staff" : body.kind === "user" ? "user" : null;
     if (!kind) return fail("種別が正しくありません", 400);
     const number = parseNumber(body.number);
-    const created = await createPerson(auth.space, { kind, name: cleanName(body.name), number });
+    const created = await createPerson(auth.space, auth.location, { kind, name: cleanName(body.name), number });
     return json(created, 201);
   });
 }

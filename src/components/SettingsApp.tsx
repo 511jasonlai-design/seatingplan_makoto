@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
+import { AccountPanel } from "./AccountPanel";
+import { useLocation } from "./LocationProvider";
 import { defaultSettings } from "@/lib/defaults";
 import { newId } from "@/lib/people";
 import type { Settings, TableConfig, TableZone } from "@/lib/types";
@@ -16,6 +18,7 @@ const zoneLabel: Record<TableZone, string> = {
 };
 
 export function SettingsApp() {
+  const { id: locationId, name: locationName, ready } = useLocation();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [tables, setTables] = useState<TableDraft[]>([]);
   const [version, setVersion] = useState(0);
@@ -23,18 +26,26 @@ export function SettingsApp() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
+    if (!ready) return;
+    let cancel = false;
+    setStatus("loading");
     void api<{ settings: Settings; version: number }>("/api/settings")
       .then((res) => {
+        if (cancel) return;
         setSettings(res.settings);
         setTables(res.settings.tables.map((table) => ({ ...table, seatText: table.seats.join(", ") })));
         setVersion(res.version);
         setStatus("ready");
       })
       .catch((error: unknown) => {
+        if (cancel) return;
         setMessage(error instanceof ApiError ? error.message : "読み込めませんでした");
         setStatus("error");
       });
-  }, []);
+    return () => {
+      cancel = true;
+    };
+  }, [locationId, ready]);
 
   if (status === "loading" || !settings) {
     if (status === "error") return <p className="error-box">{message}</p>;
@@ -87,9 +98,10 @@ export function SettingsApp() {
     <div className="page settings-page">
       <h1>設定</h1>
       <p className="lead">
-        時間帯、卓、作業場所の初期名、メモ欄を変えられます。すでに記録した日の作業場所名や配置は、その日の画面で個別に残ります。卓の並びは全日程で共通です。
+        {locationName}の時間帯、卓と座席、作業場所の初期名、メモ欄を変えられます。卓の追加や座席番号の変更は、この拠点のレイアウトだけに残ります。すでに記録した日の配置は、その日の画面に残ります。
       </p>
       {message && <p className="notice">{message}</p>}
+      <AccountPanel />
 
       <section className="panel">
         <h2>表示名</h2>
@@ -142,8 +154,8 @@ export function SettingsApp() {
       </section>
 
       <section className="panel">
-        <h2>卓と座席</h2>
-        <p className="muted">座席番号は左上から右へ、その次の行へ、の順です。A卓の初期値は 1, 6, 2, 5, 3, 4（1と6が最上段）です。</p>
+        <h2>レイアウト設定</h2>
+        <p className="muted">卓の追加、名前の変更、座席番号の変更ができます。座席番号は左上から右へ、その次の行へ、の順です。A卓の初期値は 1, 6, 2, 5, 3, 4（1と6が最上段）です。</p>
         {tables.map((table, index) => (
           <div key={table.id} className="table-edit">
             <input

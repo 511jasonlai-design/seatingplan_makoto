@@ -12,10 +12,13 @@ export function allowBurst(key: string, limit: number, windowMs: number): boolea
   }
   recent.push(now);
   hits.set(key, recent);
-  if (hits.size > 500) {
-    for (const [name, times] of hits) {
-      if (times.every((at) => now - at >= windowMs)) hits.delete(name);
-    }
-  }
+  trimHits(now, windowMs);
   return true;
+}
+
+function trimHits(now: number, windowMs: number): void {
+  if (hits.size <= 500) return;
+  for (const [name, times] of hits) {
+    if (times.every((at) => now - at >= windowMs)) hits.delete(name);
+  }
 }

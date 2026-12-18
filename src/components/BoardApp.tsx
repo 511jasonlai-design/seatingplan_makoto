@@ -4,12 +4,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/lib/client";
-import { addIsoDays, formatJaDate, formatJaTime, isIsoDate, todayTokyo } from "@/lib/dates";
+import { addIsoDays, formatJaDate, formatJaTime, isIsoDate, todayTokyo, weekdayLabels, weekdayMon1 } from "@/lib/dates";
 import { newId, personLabel } from "@/lib/people";
 import {
   clone,
   locationLabel,
-  materializeSlots,
   movePerson,
   parseDropId,
   placedAttendance,
@@ -17,9 +16,11 @@ import {
   setAttendance,
   setStaffOnDuty,
   slotHasPlacements,
+  slotsForDay,
   unplacedAttendance,
 } from "@/lib/slot-ops";
-import type { PersonRef, PersonRow, Settings, SlotState, WorkArea } from "@/lib/types";
+import type { PersonRef, PersonRow, ScheduleData, Settings, SlotState, WorkArea } from "@/lib/types";
+import { useLocation } from "./LocationProvider";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FloorPlan } from "./FloorPlan";
 import { PeoplePicker } from "./PeoplePicker";
@@ -40,6 +41,7 @@ export function BoardApp() {
   const params = useSearchParams();
   const dateParam = params.get("date") ?? "";
   const date = isIsoDate(dateParam) ? dateParam : todayTokyo();
+  const { id: locationId, name: locationName, ready } = useLocation();
 
   const [settings, setSettings] = useState<Settings | null>(null);
   const [roster, setRoster] = useState<PersonRow[]>([]);
@@ -60,6 +62,7 @@ export function BoardApp() {
   const [staffName, setStaffName] = useState("");
   const [tick, setTick] = useState(0);
   const [undoCount, setUndoCount] = useState(0);
+  const [schedule, setSchedule] = useState<ScheduleData>({ days: { "1": {}, "2": {}, "3": {}, "4": {}, "5": {} } });
 
   const slotsRef = useRef(slots);
   slotsRef.current = slots;
@@ -67,6 +70,13 @@ export function BoardApp() {
   versionRef.current = version;
   const dateRef = useRef(date);
   dateRef.current = date;
+  const locationRef = useRef(locationId);
+  locationRef.current = locationId;
+  const editLocation = useRef(locationId);
+  const scheduleRef = useRef(schedule);
+  scheduleRef.current = schedule;
+  const rosterRef = useRef(roster);
+  rosterRef.current = roster;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const slotIdRef = useRef(slotId);
@@ -91,23 +101,35 @@ export function BoardApp() {
     replaceSlot(next, true);
   });
 
+  function composeDay(stored: unknown, day: string, currentSettings: Settings) {
+    const people = rosterRef.current
+      .filter((person) => person.active && person.kind === "user")
+      .map((person) => ({ id: person.id, name: person.name, number: person.number, kind: person.kind }));
+    return slotsForDay(stored, currentSettings, scheduleRef.current, people, weekdayMon1(day));
+  }
+
   useEffect(() => {
+    if (!ready) return;
     let cancel = false;
     setStatus("loading");
     setConflict(false);
     dirtyRef.current = false;
     void (async () => {
       try {
-        const [settingsRes, rosterRes, dayRes] = await Promise.all([
+        const [settingsRes, rosterRes, dayRes, scheduleRes] = await Promise.all([
           api<{ settings: Settings; version: number }>("/api/settings"),
           api<{ people: PersonRow[] }>("/api/roster"),
           api<DayResponse>(`/api/days/${date}`),
+          api<{ schedule: ScheduleData }>("/api/schedule"),
         ]);
         if (cancel) return;
-        const nextSlots = materializeSlots(dayRes.slots, settingsRes.settings);
+        rosterRef.current = rosterRes.people;
+        scheduleRef.current = scheduleRes.schedule;
+        const nextSlots = composeDay(dayRes.slots, date, settingsRes.settings);
         setSettings(settingsRes.settings);
         settingsRef.current = settingsRes.settings;
         setRoster(rosterRes.people);
+        setSchedule(scheduleRes.schedule);
         setSlots(nextSlots);
         slotsRef.current = nextSlots;
         setVersion(dayRes.version);
@@ -132,7 +154,7 @@ export function BoardApp() {
     return () => {
       cancel = true;
     };
-  }, [date, tick]);
+  }, [date, tick, locationId, ready]);
 
   useEffect(() => {
     if (!notice) return;
@@ -151,7 +173,7 @@ export function BoardApp() {
       void api<DayResponse>(`/api/days/${dateRef.current}`)
         .then((day) => {
           if (dirtyRef.current || conflictRef.current || day.version === versionRef.current) return;
-          const next = materializeSlots(day.slots, currentSettings);
+          const next = composeDay(day.slots, dateRef.current, currentSettings);
           setSlots(next);
           slotsRef.current = next;
           setVersion(day.version);
@@ -162,7 +184,7 @@ export function BoardApp() {
         .catch(() => undefined);
     }, 8000);
     return () => clearInterval(timer);
-  }, [status, date]);
+  }, [status, date, locationId]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -178,6 +200,7 @@ export function BoardApp() {
 
   function scheduleSave(next: Record<string, SlotState>) {
     dirtyRef.current = true;
+    editLocation.current = locationRef.current;
     slotsRef.current = next;
     setSaveState("saving");
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -193,14 +216,15 @@ export function BoardApp() {
     const snapshot = slotsRef.current;
     const ver = versionRef.current;
     const day = dateRef.current;
+    const loc = editLocation.current;
     flushing.current = true;
     setSaveState("saving");
     try {
-      const saved = await api<{ version: number }>(`/api/days/${day}`, {
+      const saved = await api<{ version: number }>(`/api/days/${day}?location=${encodeURIComponent(loc)}`, {
         method: "PUT",
         body: JSON.stringify({ slots: snapshot, version: ver, force }),
       });
-      if (dateRef.current !== day) return;
+      if (dateRef.current !== day || locationRef.current !== loc) return;
       versionRef.current = saved.version;
       setVersion(saved.version);
       dirtyRef.current = slotsRef.current !== snapshot;
@@ -310,7 +334,7 @@ export function BoardApp() {
         return;
       }
       const rec = await api<DayResponse>(`/api/days/${prev}`);
-      const source = materializeSlots(rec.slots, settings)[slotId];
+      const source = composeDay(rec.slots, prev, settings)[slotId];
       if (!source) {
         setNotice("その日のこの時間は見つかりません");
         return;
@@ -325,7 +349,7 @@ export function BoardApp() {
   async function reloadLatest() {
     if (!settings) return;
     const day = await api<DayResponse>(`/api/days/${date}`);
-    const next = materializeSlots(day.slots, settings);
+    const next = composeDay(day.slots, date, settings);
     setSlots(next);
     slotsRef.current = next;
     setVersion(day.version);
@@ -452,7 +476,7 @@ export function BoardApp() {
             <span className="sr">{settings.facilityName}</span>
             <input type="date" value={date} onChange={(event) => event.target.value && goDate(event.target.value)} />
           </label>
-          <strong className="date-label">{formatJaDate(date)}</strong>
+          <strong className="date-label">{locationName} {formatJaDate(date)}</strong>
           {sampleDay && <em className="tag">見本</em>}
           <button type="button" className="btn" onClick={() => goDate(addIsoDays(date, 1))} aria-label="次の日">
             翌日
@@ -507,7 +531,7 @@ export function BoardApp() {
           <li>右（狭い画面では上）の出勤者を、座席や作業場所へドラッグします。指でもマウスでも同じです。</li>
           <li>名前を軽く押してから、置きたい場所を押しても配置できます。もう一度その名前を押すと解除します。</li>
           <li>人がいる座席へ重ねると入れ替わります。出勤一覧へ戻すと配置が外れます。</li>
-          <li>次の時間を開くと、出勤者と当番の職員は前の時間から写ります。座席ごと写すには「前の時間をコピー」です。</li>
+          <li>まだ保存していない時間の出勤は、その曜日のスケジュールが初期値です。職員の当番は前の時間から写ります。座席ごと写すには「前の時間をコピー」です。</li>
         </ul>
       </details>
 
@@ -695,6 +719,9 @@ export function BoardApp() {
             <p className="muted">
               未配置 {unplacedAttendance(slot).length} / 出勤 {slot.attendance.length}
             </p>
+            {weekdayMon1(date) && (
+              <p className="muted">初期の出勤は{weekdayLabels[String(weekdayMon1(date))]}曜の予定です。変えた人数は、この日だけに残ります。</p>
+            )}
             <input
               className="text"
               value={filter}

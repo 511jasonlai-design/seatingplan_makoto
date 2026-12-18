@@ -1,0 +1,42 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.17",
+  "version": "1.0.0",
+  "id": "26a7fe38-be76-4bc6-8c59-ea19b7418c1c",
+  "developer": {
+    "name": "座席配置",
+    "websiteUrl": "https://zaseki-hyo.apps.grok.bot",
+    "privacyUrl": "https://zaseki-hyo.apps.grok.bot/privacy",
+    "termsOfUseUrl": "https://zaseki-hyo.apps.grok.bot/terms"
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "name": {
+    "short": "座席配置",
+    "full": "座席配置"
+  },
+  "description": {
+    "short": "日付ごとの座席と作業場所を記録します",
+    "full": "日付と時間ごとに、座席と作業場所を記録します。ログインしたアカウントだけが記録を見られます。"
+  },
+  "accentColor": "#1E6B45",
+  "staticTabs": [
+    {
+      "entityId": "seating",
+      "name": "座席配置",
+      "contentUrl": "https://zaseki-hyo.apps.grok.bot",
+      "websiteUrl": "https://zaseki-hyo.apps.grok.bot",
+      "scopes": ["personal"]
+    }
+  ],
+  "configurableTabs": [
+    {
+      "configurationUrl": "https://zaseki-hyo.apps.grok.bot/teams/config",
+      "canUpdateConfiguration": false,
+      "scopes": ["team", "groupChat"]
+    }
+  ],
+  "validDomains": ["zaseki-hyo.apps.grok.bot"]
+}
