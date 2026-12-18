@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { Nav } from "@/components/Nav";
+import { AppShell } from "@/components/AppShell";
+import { LocationProvider } from "@/components/LocationProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -12,8 +13,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="ja">
       <body>
-        <Nav />
-        {children}
+        <LocationProvider>
+          <AppShell>{children}</AppShell>
+        </LocationProvider>
       </body>
     </html>
   );

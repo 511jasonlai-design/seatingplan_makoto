@@ -4,13 +4,18 @@ import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
 import { personLabel, sortPeople } from "@/lib/people";
 import type { PersonRow } from "@/lib/types";
+import { useLocation } from "./LocationProvider";
+import { SheetImport } from "./SheetImport";
+import { WeekSchedule } from "./WeekSchedule";
 
 type Kind = "user" | "staff";
 
 export function RosterApp() {
+  const { id: locationId, name: locationName, ready } = useLocation();
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [message, setMessage] = useState("");
+  const [tab, setTab] = useState<"list" | "week" | "import">("list");
 
   async function reload() {
     const res = await api<{ people: PersonRow[] }>("/api/roster");
@@ -18,13 +23,24 @@ export function RosterApp() {
   }
 
   useEffect(() => {
-    void reload()
-      .then(() => setStatus("ready"))
+    if (!ready) return;
+    let cancel = false;
+    setStatus("loading");
+    void api<{ people: PersonRow[] }>("/api/roster")
+      .then((res) => {
+        if (cancel) return;
+        setPeople(res.people);
+        setStatus("ready");
+      })
       .catch((error: unknown) => {
+        if (cancel) return;
         setMessage(error instanceof ApiError ? error.message : "読み込めませんでした");
         setStatus("error");
       });
-  }, []);
+    return () => {
+      cancel = true;
+    };
+  }, [locationId, ready]);
 
   if (status === "loading") return <p className="loading">読み込んでいます…</p>;
   if (status === "error") return <p className="error-box">{message}</p>;
@@ -32,24 +48,49 @@ export function RosterApp() {
   return (
     <div className="page roster-page">
       <h1>名簿</h1>
-      <p className="lead">利用者は番号と氏名、職員は氏名で管理します。無効にした人は新しい出勤選択に出ません。過去の配置に残っている名前はそのままです。</p>
-      {message && <p className="notice">{message}</p>}
-      <div className="roster-grid">
-        <RosterColumn
-          kind="user"
-          title="利用者"
-          people={people.filter((person) => person.kind === "user")}
-          onMessage={setMessage}
-          onChange={setPeople}
-        />
-        <RosterColumn
-          kind="staff"
-          title="職員"
-          people={people.filter((person) => person.kind === "staff")}
-          onMessage={setMessage}
-          onChange={setPeople}
-        />
+      <p className="lead">
+        {locationName}の利用者は番号と氏名、職員は氏名で管理します。無効にした人は新しい出勤選択に出ません。過去の配置に残っている名前はそのままです。
+      </p>
+      <div className="subtabs" role="tablist" aria-label="名簿の画面">
+        <button type="button" className={tab === "list" ? "subtab active" : "subtab"} onClick={() => setTab("list")}>
+          名簿
+        </button>
+        <button type="button" className={tab === "week" ? "subtab active" : "subtab"} onClick={() => setTab("week")}>
+          曜日別スケジュール
+        </button>
+        <button type="button" className={tab === "import" ? "subtab active" : "subtab"} onClick={() => setTab("import")}>
+          取り込み
+        </button>
       </div>
+      {tab === "week" && <WeekSchedule />}
+      {tab === "import" && (
+        <SheetImport
+          onImported={() => {
+            void reload().then(() => setTab("list"));
+          }}
+        />
+      )}
+      {tab === "list" && (
+        <>
+          {message && <p className="notice">{message}</p>}
+          <div className="roster-grid">
+            <RosterColumn
+              kind="user"
+              title="利用者"
+              people={people.filter((person) => person.kind === "user")}
+              onMessage={setMessage}
+              onChange={setPeople}
+            />
+            <RosterColumn
+              kind="staff"
+              title="職員"
+              people={people.filter((person) => person.kind === "staff")}
+              onMessage={setMessage}
+              onChange={setPeople}
+            />
+          </div>
+        </>
+      )}
     </div>
   );
 }

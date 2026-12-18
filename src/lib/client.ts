@@ -1,3 +1,15 @@
+let apiLocation = "matsumae";
+
+export function setApiLocation(id: string) {
+  apiLocation = id;
+}
+
+function withLocation(url: string): string {
+  const parsed = new URL(url, "http://local");
+  if (!parsed.searchParams.has("location")) parsed.searchParams.set("location", apiLocation);
+  return `${parsed.pathname}${parsed.search}`;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -8,13 +20,14 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const headers = new Headers(init?.headers);
+  const isForm = typeof FormData !== "undefined" && init?.body instanceof FormData;
+  if (init?.body && !isForm && !headers.has("content-type")) headers.set("content-type", "application/json");
+  const res = await fetch(withLocation(url), {
     ...init,
     cache: "no-store",
-    headers: {
-      ...(init?.body ? { "content-type": "application/json" } : {}),
-      ...(init?.headers ?? {}),
-    },
+    credentials: "same-origin",
+    headers,
   });
   const text = await res.text();
   let data: unknown = null;

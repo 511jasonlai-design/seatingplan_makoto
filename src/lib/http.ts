@@ -1,9 +1,9 @@
 import { ValidationError } from "./validate";
 
-export function json(data: unknown, status = 200): Response {
+export function json(data: unknown, status = 200, extra?: Record<string, string>): Response {
   return Response.json(data, {
     status,
-    headers: { "cache-control": "private, no-store" },
+    headers: { "cache-control": "private, no-store", ...extra },
   });
 }
 

@@ -87,3 +87,7 @@ export type Placement =
   | { type: "tanto"; areaId: string };
 
 export type DataSpace = "production" | "preview";
+
+export type ScheduleData = {
+  days: Record<string, Record<string, string[]>>;
+};

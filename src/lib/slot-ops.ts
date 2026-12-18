@@ -1,4 +1,4 @@
-import type { PersonRef, Placement, Settings, SlotState, TableConfig, WorkArea } from "./types";
+import type { PersonRef, Placement, ScheduleData, Settings, SlotState, TableConfig, WorkArea } from "./types";
 
 export function clone<T>(value: T): T {
   return structuredClone(value);
@@ -261,6 +261,32 @@ export function materializeSlots(stored: unknown, settings: Settings): Record<st
       slots[item.id] = created;
       previous = created;
     }
+  }
+  return slots;
+}
+
+export function slotsForDay(
+  stored: unknown,
+  settings: Settings,
+  schedule: ScheduleData | null,
+  people: PersonRef[],
+  weekday: number | null,
+): Record<string, SlotState> {
+  const slots = materializeSlots(stored, settings);
+  const source = stored && typeof stored === "object" ? (stored as Record<string, unknown>) : {};
+  const byId = new Map(people.filter((person) => person.kind === "user").map((person) => [person.id, person]));
+  const day = weekday && schedule ? schedule.days[String(weekday)] ?? {} : {};
+  for (const item of settings.slots) {
+    const raw = source[item.id];
+    if (raw && typeof raw === "object") continue;
+    const ids = Array.isArray(day[item.id]) ? day[item.id] : [];
+    const attendance: PersonRef[] = [];
+    for (const id of ids) {
+      const person = byId.get(id);
+      if (!person || attendance.some((row) => row.id === person.id)) continue;
+      attendance.push({ ...person });
+    }
+    slots[item.id] = { ...slots[item.id], attendance };
   }
   return slots;
 }

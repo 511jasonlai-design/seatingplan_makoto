@@ -1,4 +1,4 @@
-import { authorize, readJson } from "@/lib/guard";
+import { authorizeBoard, readJson } from "@/lib/guard";
 import { fail, json, run } from "@/lib/http";
 import { updatePerson } from "@/lib/store";
 import { ValidationError } from "@/lib/validate";
@@ -10,7 +10,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export function PATCH(request: Request, ctx: Ctx) {
   return run(async () => {
-    const auth = await authorize(request);
+    const auth = await authorizeBoard(request);
     if (auth instanceof Response) return auth;
     const { id } = await ctx.params;
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return fail("該当する人が見つかりません", 404);
@@ -19,7 +19,7 @@ export function PATCH(request: Request, ctx: Ctx) {
     if (typeof body.name === "string") patch.name = body.name;
     if (body.number !== undefined) patch.number = parseNumber(body.number);
     if (typeof body.active === "boolean") patch.active = body.active;
-    const updated = await updatePerson(auth.space, id, patch);
+    const updated = await updatePerson(auth.space, auth.location, id, patch);
     return json(updated);
   });
 }

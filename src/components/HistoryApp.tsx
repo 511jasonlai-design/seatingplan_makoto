@@ -3,27 +3,37 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
+import { useLocation } from "./LocationProvider";
 import { formatJaDate, isIsoDate } from "@/lib/dates";
 
 type DayItem = { day: string; updatedAt: string; sample: boolean };
 
 export function HistoryApp() {
+  const { id: locationId, name: locationName, ready } = useLocation();
   const [days, setDays] = useState<DayItem[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [message, setMessage] = useState("");
   const [jump, setJump] = useState("");
 
   useEffect(() => {
+    if (!ready) return;
+    let cancel = false;
+    setStatus("loading");
     void api<{ days: DayItem[] }>("/api/days")
       .then((res) => {
+        if (cancel) return;
         setDays(res.days);
         setStatus("ready");
       })
       .catch((error: unknown) => {
+        if (cancel) return;
         setMessage(error instanceof ApiError ? error.message : "読み込めませんでした");
         setStatus("error");
       });
-  }, []);
+    return () => {
+      cancel = true;
+    };
+  }, [locationId, ready]);
 
   if (status === "loading") return <p className="loading">読み込んでいます…</p>;
   if (status === "error") return <p className="error-box">{message}</p>;
@@ -39,7 +49,7 @@ export function HistoryApp() {
   return (
     <div className="page history-page">
       <h1>履歴</h1>
-      <p className="lead">記録のある日を開きます。まだ保存していない日は一覧に出ません。</p>
+      <p className="lead">{locationName}で記録のある日を開きます。まだ保存していない日は一覧に出ません。</p>
       <form
         className="jump"
         onSubmit={(event) => {
