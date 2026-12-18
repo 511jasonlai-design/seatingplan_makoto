@@ -25,6 +25,8 @@ function areaById(slot: SlotState, id: string): WorkArea | undefined {
 }
 
 export function locate(slot: SlotState, id: string): Placement | null {
+  const timed = slot.timed?.find(row => row.id === id);
+  if (timed) return { type: "seat", key: timed.key };
   for (const [key, person] of Object.entries(slot.seats)) {
     if (person?.id === id) return { type: "seat", key };
   }
@@ -54,7 +56,10 @@ function samePlace(current: Placement | null, to: Placement): boolean {
 function takeOut(slot: SlotState, id: string): Placement | null {
   const where = locate(slot, id);
   if (!where) return null;
-  if (where.type === "seat") slot.seats[where.key] = null;
+  if (where.type === "seat") {
+    if (slot.timed) slot.timed = slot.timed.filter(row => row.id !== id);
+    if (slot.seats[where.key]?.id === id) slot.seats[where.key] = null;
+  }
   else if (where.type === "area-people") {
     const area = areaById(slot, where.areaId);
     if (area) area.people = withoutId(area.people, id);
@@ -140,7 +145,8 @@ export function movePerson(slot: SlotState, person: PersonRef, to: Placement): S
     return next;
   }
 
-  if (target.type === "seat" && !(target.key in slot.seats)) return slot;
+  if (target.type === "seat" && (!(target.key in slot.seats) ||
+    slot.timed?.some(row => row.key === target.key || row.id === person.id))) return slot;
   if ((target.type === "area-people" || target.type === "area-staff") && !areaById(slot, target.areaId)) {
     return slot;
   }
@@ -243,6 +249,7 @@ export function alignSlot(raw: Partial<SlotState> | null | undefined, settings: 
     }
   }
   base.seats = seats;
+  if (raw.timed?.length) base.timed = raw.timed.filter(row => Object.hasOwn(seats, row.key));
   return base;
 }
 
@@ -294,6 +301,7 @@ export function slotsForDay(
 export function setAttendance(slot: SlotState, people: PersonRef[]): SlotState {
   const next = clone(slot);
   const byId = new Map(people.map((person) => [person.id, person]));
+  if (next.timed) next.timed = next.timed.filter(row => byId.has(row.id));
   next.attendance = people.map((person) => ({ ...person }));
   for (const key of Object.keys(next.seats)) {
     const seated = next.seats[key];
@@ -357,7 +365,7 @@ export function removePersonEntirely(slot: SlotState, id: string): SlotState {
 }
 
 export function slotHasPlacements(slot: SlotState): boolean {
-  if (slot.memo.trim()) return true;
+  if (slot.timed?.length || slot.memo.trim()) return true;
   if (slot.consultation.length > 0 || slot.absent.length > 0) return true;
   if (Object.values(slot.seats).some(Boolean)) return true;
   if (slot.areas.some((area) => area.people.length > 0 || area.staff.length > 0 || area.tanto.trim())) return true;
@@ -365,7 +373,13 @@ export function slotHasPlacements(slot: SlotState): boolean {
   return false;
 }
 
-export function locationLabel(slot: SlotState, personId: string, tables: TableConfig[]): string {
+export function locationLabel(slot: SlotState, personId: string, tables: TableConfig[], times: string[] = []): string {
+  const bookings = slot.timed?.filter(row => row.id === personId);
+  if (bookings?.length) return bookings.sort((a,b) => a.start-b.start).map(row => {
+    const [id, num] = row.key.split(":");
+    const name = tables.find(table => table.id === id)?.label ?? id;
+    return name + " " + num + (times[row.end] ? " " + times[row.start] + "〜" + times[row.end] : "");
+  }).join("、");
   for (const [key, person] of Object.entries(slot.seats)) {
     if (person?.id !== personId) continue;
     const [tableId, num] = key.split(":");
@@ -382,7 +396,7 @@ export function locationLabel(slot: SlotState, personId: string, tables: TableCo
 }
 
 export function unplacedAttendance(slot: SlotState): PersonRef[] {
-  const placed = new Set<string>();
+  const placed = new Set(slot.timed?.map(row => row.id));
   for (const person of Object.values(slot.seats)) if (person && person.kind !== "staff") placed.add(person.id);
   for (const area of slot.areas) for (const person of area.people) if (person.kind !== "staff") placed.add(person.id);
   for (const person of slot.consultation) if (person.kind !== "staff") placed.add(person.id);

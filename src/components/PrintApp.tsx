@@ -8,6 +8,7 @@ import { formatJaDate, isIsoDate, todayTokyo, weekdayMon1 } from "@/lib/dates";
 import { personLabel } from "@/lib/people";
 import { slotsForDay } from "@/lib/slot-ops";
 import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
+import { boundaries } from "@/lib/quarter";
 import { FloorPlan } from "./FloorPlan";
 import { useLocation } from "./LocationProvider";
 
@@ -89,7 +90,7 @@ export function PrintApp() {
                   </span>
                 ))}
               </div>
-              <FloorPlan tables={settings.tables} seats={slot.seats} mode="print" />
+              <FloorPlan tables={settings.tables} slot={slot} times={boundaries(item.label)} mode="print" />
               <div className="print-areas">
                 {slot.areas.map((area) => (
                   <div key={area.id} className="print-area">

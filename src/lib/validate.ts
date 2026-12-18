@@ -1,4 +1,6 @@
 import { defaultSettings } from "./defaults";
+import { boundaries } from "./quarter";
+import { validateTimes } from "./seat-times";
 import { alignSlot } from "./slot-ops";
 import type {
   AreaTemplate,
@@ -161,12 +163,12 @@ export function validateSlots(value: unknown, settings: Settings): Record<string
   const slots: Record<string, SlotState> = {};
   for (const key of keys) {
     if (!ID_RE.test(key)) throw new ValidationError("時間帯の形式が正しくありません");
-    slots[key] = validateSlot(source[key], settings);
+    slots[key] = validateSlot(source[key], settings, key);
   }
   return slots;
 }
 
-function validateSlot(value: unknown, settings: Settings): SlotState {
+function validateSlot(value: unknown, settings: Settings, slotId: string): SlotState {
   if (!value || typeof value !== "object") throw new ValidationError("時間の配置が正しくありません");
   const row = value as Record<string, unknown>;
   const attendance = personList(row.attendance ?? [], "出勤", 300);
@@ -213,10 +215,17 @@ function validateSlot(value: unknown, settings: Settings): SlotState {
       seats[key] = occupant == null ? null : personRef(occupant);
     }
   }
-  return alignSlot(
-    { attendance, seats, areas, consultation, absent, staffOnDuty, notes, memo },
-    settings,
-  );
+  const slot = alignSlot({ attendance, seats, areas, consultation, absent, staffOnDuty, notes, memo }, settings);
+  if (row.timed !== undefined) {
+    const count = boundaries(settings.slots.find(s => s.id === slotId)?.label ?? "").length - 1;
+    if (!Array.isArray(row.timed) || row.timed.length > Object.keys(seats).length * Math.max(0, count)) {
+      throw new ValidationError("座席の時間データが正しくありません");
+    }
+    const error = validateTimes(slot, row.timed, count);
+    if (error) throw new ValidationError(error);
+    slot.timed = row.timed.map(({ key, id, start, end }) => ({ key, id, start, end }));
+  }
+  return slot;
 }
 
 export function settingsForMigration(value: unknown): Settings {
