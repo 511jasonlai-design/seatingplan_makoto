@@ -22,6 +22,8 @@ import {
 import type { PersonRef, PersonRow, ScheduleData, Settings, SlotState, WorkArea } from "@/lib/types";
 import { useLocation } from "./LocationProvider";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { boundaries } from "@/lib/quarter";
+import { SeatTimeDialog, type SeatEdit } from "./SeatTimeDialog";
 import { FloorPlan } from "./FloorPlan";
 import { PeoplePicker } from "./PeoplePicker";
 import { usePointerAssign } from "./usePointerAssign";
@@ -89,13 +91,26 @@ export function BoardApp() {
   const undoRef = useRef<Record<string, SlotState>[]>([]);
 
   const slot = slotId ? slots[slotId] : undefined;
-  const { bind, selected, ghost, overId } = usePointerAssign((person, dropId) => {
+  const [edit, setEdit] = useState<SeatEdit | null>(null);
+  const { bind, selected, ghost, overId, clear } = usePointerAssign((person, dropId) => {
     if (conflictRef.current) return;
     const id = slotIdRef.current;
     if (!id) return;
     const to = parseDropId(dropId);
     const current = slotsRef.current[id];
     if (!to || !current) return;
+    const bookings = current.timed?.filter(r => r.id === person.id) ?? [];
+    if (to.type === "seat" && (bookings.length || current.timed?.some(r => r.key === to.key))) {
+      if (bookings.length === 1 && bookings[0].key !== to.key) {
+        setEdit({ key: bookings[0].key, row: bookings[0], destination: to.key });
+      } else if (!bookings.length && unplacedAttendance(current).some(p => p.id === person.id) &&
+          current.timed!.filter(r => r.key === to.key).reduce((n,r) => n+r.end-r.start,0) <
+            boundaries(settingsRef.current?.slots.find(s => s.id === id)?.label ?? "").length - 1) {
+        setEdit({ key: to.key, personId: person.id });
+      } else setNotice("変更したい席の名前または「時間」を押してください。");
+      return;
+    }
+    if (bookings.length && to.type !== "tanto" && !window.confirm("この時間枠の座席予定をすべて外して移動しますか？")) return;
     const next = movePerson(current, person, to);
     if (next === current) return;
     replaceSlot(next, true);
@@ -165,14 +180,14 @@ export function BoardApp() {
   useEffect(() => {
     if (status !== "ready") return;
     const timer = setInterval(() => {
-      if (dirtyRef.current || conflictRef.current || document.hidden) return;
+      if (dirtyRef.current || conflictRef.current || document.hidden || document.querySelector("dialog[open]")) return;
       const active = document.activeElement;
       if (active && ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)) return;
       const currentSettings = settingsRef.current;
       if (!currentSettings) return;
       void api<DayResponse>(`/api/days/${dateRef.current}`)
         .then((day) => {
-          if (dirtyRef.current || conflictRef.current || day.version === versionRef.current) return;
+          if (document.querySelector("dialog[open]") || dirtyRef.current || conflictRef.current || day.version === versionRef.current) return;
           const next = composeDay(day.slots, dateRef.current, currentSettings);
           setSlots(next);
           slotsRef.current = next;
@@ -188,7 +203,7 @@ export function BoardApp() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
+      if (edit || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       event.preventDefault();
@@ -236,6 +251,7 @@ export function BoardApp() {
       }
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
+        setEdit(null);
         setConflict(true);
         conflictRef.current = true;
         setSaveState("error");
@@ -292,6 +308,11 @@ export function BoardApp() {
   function askCopy(source: SlotState, label: string) {
     const id = slotIdRef.current;
     if (!id) return;
+    const length = boundaries(settings?.slots.find(s => s.id === id)?.label ?? "").length - 1;
+    if (source.timed?.some(row => row.end > length)) {
+      setNotice("コピー先の枠に収まらない時間指定があります。");
+      return;
+    }
     const apply = () => {
       replaceSlot(clone(source), true);
       setNotice(`${label} をコピーしました`);
@@ -397,6 +418,7 @@ export function BoardApp() {
   const unplaced = unplacedAttendance(slot).filter((person) => matches(person, filter));
   const placed = placedAttendance(slot);
   const slotIndex = settings.slots.findIndex((item) => item.id === slotId);
+  const times = boundaries(settings.slots[slotIndex]?.label ?? "");
   const saveLabel =
     saveState === "saving" ? "保存中…" : saveState === "saved" ? `${savedAt} に保存しました` : saveState === "error" ? "保存できませんでした" : "変更すると保存されます";
 
@@ -592,10 +614,15 @@ export function BoardApp() {
             </button>
           </div>
 
+          {edit && !conflictRef.current && <SeatTimeDialog slot={slot} edit={edit} tables={settings.tables} times={times}
+            close={() => setEdit(null)} save={next => { replaceSlot(next, true); setEdit(null); }} />}
+          {times.length > 1 && <div className="seat-hint">15分単位で指定するには、席の「＋」「時間」または時刻付きの名前を押します。</div>}
           <div className="floor-scroll">
             <FloorPlan
               tables={settings.tables}
-              seats={slot.seats}
+              slot={slot}
+              times={times}
+              onEdit={request => { clear(); if (!conflictRef.current) setEdit(request); }}
               overId={overId}
               selectedId={selected?.id ?? null}
               onPointerDown={bind}
@@ -755,8 +782,12 @@ export function BoardApp() {
                   person={person}
                   selected={selected?.id === person.id}
                   onPointerDown={bind}
-                  extra={locationLabel(slot, person.id, settings.tables)}
-                  onRemove={() => replaceSlot(movePerson(slot, person, { type: "pool" }), true)}
+                  extra={locationLabel(slot, person.id, settings.tables, times)}
+                  onRemove={() => {
+                    if (!slot.timed?.some(r => r.id === person.id) || window.confirm("この時間枠のこの人の座席予定をすべて外しますか？")) {
+                      replaceSlot(movePerson(slot, person, { type: "pool" }), true);
+                    }
+                  }}
                 />
               ))}
             </div>
@@ -800,7 +831,7 @@ export function BoardApp() {
                   person={person}
                   selected={selected?.id === person.id}
                   onPointerDown={bind}
-                  extra={locationLabel(slot, person.id, settings.tables)}
+                  extra={locationLabel(slot, person.id, settings.tables, times)}
                   onRemove={
                     person.id.startsWith("once")
                       ? () => replaceSlot(removePersonEntirely(slot, person.id), true)

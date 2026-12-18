@@ -1,10 +1,13 @@
 export type Booking = { person: number; seat: number; start: number; end: number };
 
 export function boundaries(label: string) {
-  const [a, b] = label.split("-").map(time => {
+  const match = label.trim().match(/^([01]?\d|2[0-3]):([0-5]\d)\s*[-–—〜～~]\s*([01]?\d|2[0-3]|24):([0-5]\d)$/);
+  if (!match) return [];
+  const [a, b] = [match[1]+":"+match[2], match[3]+":"+match[4]].map(time => {
     const [h,m] = time.split(":").map(Number);
     return 60*h + m;
   });
+  if (b <= a || b > 1440 || a % 15 || b % 15) return [];
   return Array.from({length: (b-a)/15 + 1}, (_,i) => {
     const t = a + i*15;
     return String(Math.floor(t/60)).padStart(2,"0") + ":" + String(t%60).padStart(2,"0");

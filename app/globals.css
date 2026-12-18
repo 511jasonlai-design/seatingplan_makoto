@@ -281,6 +281,38 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
   font-size: 11px;
   color: var(--muted);
 }
+.seat-hint { font-size: 13px; color: var(--muted); margin: 6px 0; }
+.seat-clock {
+  position: absolute; top: 0; right: 0; border: 0; padding: 0 5px;
+  min-width: 26px; height: 22px; font-size: 12px; font-weight: bold;
+  background: transparent; color: var(--green); cursor: pointer;
+}
+.seat-clock:hover, .seat-clock:focus-visible { color: white; background: var(--green); }
+.seat.seat-partial { flex-direction: column; padding: 22px 2px 3px; gap: 2px; }
+.seat-period {
+  width: 100%; display: grid; gap: 1px; background: #ffecd5;
+  color: #653409; border: 0; font-size: 13px; padding: 3px 0;
+  line-height: 1.25; overflow-wrap: anywhere;
+}
+.seat-period small { font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+button.seat-period:hover { cursor: pointer; background: #fbd3a7; }
+.print-floor .seat.seat-partial { padding: 3mm 0 0; gap: 0; }
+.print-floor .seat-period { background: white; color: black; font-size: 7pt; padding: 1px 0; }
+.print-floor .seat-period + .seat-period { border-top: 1px dotted #888; }
+.print-floor .seat-period small { font-size: 6.5pt; }
+.seat-editor {
+  margin: auto; background: #fffdf8; color: inherit; width: min(450px, 95vw);
+  border: 1px solid var(--green); padding: 20px; max-height: 92dvh;
+}
+.seat-editor::backdrop { background: #142e2866; }
+.seat-editor h2 { font-size: 19px; margin: 0 0 12px; }
+.seat-summary { padding: 3px 8px; background: var(--green-soft); font-size: 14px; }
+.seat-editor label { display: grid; gap: 4px; margin-top: 12px; font-weight: bold; min-width: 0; }
+.seat-editor select { padding: 8px 5px; width: 100%; font-weight: normal; background: white; color: inherit; }
+.seat-editor select:disabled { opacity: .5; }
+.seat-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.seat-editor [role=status] { margin: 16px 0; font-size: 14px; }
+.seat-editor footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .seat-name { font-weight: 700; font-size: 14px; line-height: 1.25; word-break: keep-all; }
 
 .areas {
