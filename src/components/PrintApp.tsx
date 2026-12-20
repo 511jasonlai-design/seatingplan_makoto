@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
 import { formatJaDate, isIsoDate, todayTokyo, weekdayMon1 } from "@/lib/dates";
 import { personLabel } from "@/lib/people";
-import { slotsForDay } from "@/lib/slot-ops";
+import { areaLabel, dailyWorkers, printError, slotsForDay } from "@/lib/slot-ops";
 import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
 import { boundaries } from "@/lib/quarter";
 import { FloorPlan } from "./FloorPlan";
@@ -58,6 +58,12 @@ export function PrintApp() {
     return <p className="loading">読み込んでいます…</p>;
   }
 
+  const total = dailyWorkers(slots);
+  const error = printError(total);
+  if (error) return <div className="panel">
+    <p role="alert" className="error-box">{error}</p>
+    <Link href={`/?date=${date}`} className="btn">配置に戻る</Link>
+  </div>;
   return (
     <div className="print-page">
       <div className="no-print print-tools">
@@ -73,6 +79,7 @@ export function PrintApp() {
         <header className="print-head">
           <h1>{settings.facilityName}</h1>
           <p>{locationName} {formatJaDate(date)}</p>
+          <strong>施設外就労（当日）{total}人</strong>
           {sample && <strong className="sample-mark">見本</strong>}
         </header>
         {settings.slots.map((item) => {
@@ -94,7 +101,7 @@ export function PrintApp() {
               <div className="print-areas">
                 {slot.areas.map((area) => (
                   <div key={area.id} className="print-area">
-                    <b>{area.name}</b>
+                    <b>{areaLabel(area)}</b>
                     {area.tanto && <span>担当 {area.tanto}</span>}
                     <span>{area.people.map((person) => personLabel(person)).join("、")}</span>
                     {area.staff.length > 0 && <span>職員 {area.staff.map((person) => person.name).join("、")}</span>}

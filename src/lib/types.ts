@@ -52,6 +52,7 @@ export type Settings = {
 };
 
 export type WorkArea = {
+  workType?: "就労" | "支援" | "";
   id: string;
   name: string;
   tanto: string;

@@ -17,6 +17,13 @@ import {
   setStaffOnDuty,
   slotHasPlacements,
   slotsForDay,
+  dailyWorkers,
+  WORKER_LIMIT,
+  workAssignments,
+  attendanceWork,
+  workConflict,
+  printError,
+  areaLabel,
   unplacedAttendance,
 } from "@/lib/slot-ops";
 import type { PersonRef, PersonRow, ScheduleData, Settings, SlotState, WorkArea } from "@/lib/types";
@@ -269,20 +276,32 @@ export function BoardApp() {
     const id = slotIdRef.current;
     if (!id) return;
     const current = slotsRef.current;
+    const updated = { ...current, [id]: next };
+    const issue = workConflict(updated, id, current);
+    if (issue) {
+      setNotice(issue);
+      return false;
+    }
     if (recordUndo) {
       undoRef.current.push(clone(current));
       if (undoRef.current.length > 30) undoRef.current.shift();
       setUndoCount(undoRef.current.length);
     }
-    const updated = { ...current, [id]: next };
+    setNotice(null);
     setSlots(updated);
     scheduleSave(updated);
+    return true;
   }
 
   function undo() {
     const prev = undoRef.current.pop();
     setUndoCount(undoRef.current.length);
     if (!prev || conflictRef.current) return;
+    const issue = workConflict(prev, undefined, slotsRef.current);
+    if (issue) {
+      setNotice(issue);
+      return;
+    }
     setSlots(prev);
     scheduleSave(prev);
   }
@@ -314,8 +333,7 @@ export function BoardApp() {
       return;
     }
     const apply = () => {
-      replaceSlot(clone(source), true);
-      setNotice(`${label} をコピーしました`);
+      if (replaceSlot(clone(source), true)) setNotice(`${label} をコピーしました`);
       setConfirm(null);
     };
     const current = slotsRef.current[id];
@@ -422,6 +440,21 @@ export function BoardApp() {
   const saveLabel =
     saveState === "saving" ? "保存中…" : saveState === "saved" ? `${savedAt} に保存しました` : saveState === "error" ? "保存できませんでした" : "変更すると保存されます";
 
+  const total = dailyWorkers(slots);
+  const other = workAssignments(slots, slotId);
+  const here = workAssignments({ [slotId]: slot });
+
+  async function openPrint() {
+    const error = printError(dailyWorkers(slotsRef.current));
+    if (error) return setNotice(error);
+    if (dirtyRef.current) await flush(false);
+    if (dateRef.current !== date || locationRef.current !== locationId) return;
+    if (dirtyRef.current || flushing.current || conflictRef.current) {
+      return setNotice("保存完了後にもう一度印刷してください。");
+    }
+    router.push(`/print?date=${date}`);
+  }
+
   function patchSlot(recipe: (draft: SlotState) => void, recordUndo = false) {
     const id = slotIdRef.current;
     if (!id) return;
@@ -519,9 +552,9 @@ export function BoardApp() {
           <button type="button" className="btn" onClick={undo} disabled={undoCount === 0}>
             元に戻す
           </button>
-          <Link className="btn" href={`/print?date=${date}`}>
+          <button type="button" className="btn" onClick={openPrint}>
             この日を印刷
-          </Link>
+          </button>
           <span className={saveState === "error" ? "save-state bad" : "save-state"}>{saveLabel}</span>
           {saveState === "error" && !conflict && (
             <button type="button" className="btn small" onClick={() => void flush(false)}>
@@ -546,7 +579,7 @@ export function BoardApp() {
           </button>
         ))}
       </div>
-      {notice && <p className="notice">{notice}</p>}
+      {notice && <p role="alert" className="notice">{notice}</p>}
       <details className="help">
         <summary>使い方</summary>
         <ul>
@@ -642,6 +675,7 @@ export function BoardApp() {
                     const found = draft.areas.find((item) => item.id === area.id);
                     if (!found) return;
                     if (patch.name != null) found.name = patch.name;
+                    if (patch.workType !== undefined) found.workType = patch.workType;
                     if (patch.tanto != null) found.tanto = patch.tanto;
                   })
                 }
@@ -671,7 +705,7 @@ export function BoardApp() {
                   if (area.people.length || area.staff.length || area.tanto.trim()) {
                     setConfirm({
                       title: "作業場所を削除",
-                      body: `「${area.name}」を削除します。中にいる人は未配置に戻します。`,
+                      body: `「${areaLabel(area)}」を削除します。中にいる人は未配置に戻します。`,
                       ok: "削除",
                       danger: true,
                       run,
@@ -690,6 +724,7 @@ export function BoardApp() {
                   draft.areas.push({
                     id: newId("area"),
                     name: "新しい作業場所",
+                    workType: "",
                     tanto: "",
                     people: [],
                     staff: [],
@@ -736,6 +771,13 @@ export function BoardApp() {
         </div>
 
         <aside className="dock">
+          <div className={`daily-workers${total > WORKER_LIMIT ? " exceeded" : total === WORKER_LIMIT ? " full" : ""}`}
+            role="status" aria-atomic="true">
+            <div>当日就労人数
+              <small>{total > WORKER_LIMIT ? `印刷NG・上限${WORKER_LIMIT}人` : total === WORKER_LIMIT ? "上限到達・印刷可" : "全時間帯の実人数"}</small>
+            </div>
+            <strong>{total}<span>人</span></strong>
+          </div>
           <section className={overId === "pool" ? "dock-block over" : "dock-block"} data-drop="pool">
             <div className="dock-head">
               <h2>出勤</h2>
@@ -760,6 +802,7 @@ export function BoardApp() {
             <div className="chip-col">
               {unplaced.map((person) => (
                 <PersonChip
+                  {...attendanceWork(here, other, person.id)}
                   key={person.id}
                   person={person}
                   selected={selected?.id === person.id}
@@ -778,6 +821,7 @@ export function BoardApp() {
             <div className="chip-col">
               {placed.map((person) => (
                 <PersonChip
+                  {...attendanceWork(here, other, person.id)}
                   key={person.id}
                   person={person}
                   selected={selected?.id === person.id}
@@ -935,6 +979,9 @@ function matches(person: PersonRef, query: string): boolean {
 }
 
 function PersonChip({
+  workType,
+  mixed,
+  otherType,
   person,
   selected,
   extra,
@@ -945,6 +992,9 @@ function PersonChip({
   person: PersonRef;
   selected: boolean;
   extra?: string;
+  workType?: WorkArea["workType"];
+  otherType?: WorkArea["workType"];
+  mixed?: boolean;
   onPointerDown: (event: React.PointerEvent, person: PersonRef | null) => void;
   onRemove?: () => void;
   removeLabel?: string;
@@ -953,8 +1003,10 @@ function PersonChip({
     .filter(Boolean)
     .join(" ");
   return (
-    <div className={className} data-person-id={person.id} onPointerDown={(event) => onPointerDown(event, person)}>
+    <div className={className} data-work-type={workType} data-other-type={otherType}
+      data-person-id={person.id} onPointerDown={(event) => onPointerDown(event, person)}>
       <span className="chip-name">{personLabel(person)}</span>
+      {otherType && <small>{mixed ? "要修正：就労と支援が重複" : `別時間に${otherType}`}</small>}
       {extra && extra !== "未配置" && <span className="chip-loc">{extra}</span>}
       {onRemove && (
         <button type="button" className="icon-btn" onClick={onRemove}>
@@ -982,7 +1034,7 @@ function AreaCard({
   canUp: boolean;
   canDown: boolean;
   onPointerDown: (event: React.PointerEvent, person: PersonRef | null) => void;
-  onChange: (patch: { name?: string; tanto?: string }) => void;
+  onChange: (patch: Partial<Pick<WorkArea, "name" | "tanto" | "workType">>) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
 }) {
@@ -991,13 +1043,20 @@ function AreaCard({
   const tantoId = `tanto:${area.id}`;
   return (
     <article className="area-card">
+      <div className="company-fields">
+        <label>就労先企業
+          <input className="text" value={area.name} maxLength={40}
+            onChange={(event) => onChange({ name: event.target.value })} />
+        </label>
+        <label>就労種別
+          <select value={area.workType ?? ""} onChange={(event) => onChange({ workType: event.target.value as WorkArea["workType"] })}>
+            <option value="">空欄</option>
+            <option>就労</option>
+            <option>支援</option>
+          </select>
+        </label>
+      </div>
       <div className="area-head">
-        <input
-          value={area.name}
-          maxLength={40}
-          aria-label="作業場所の名前"
-          onChange={(event) => onChange({ name: event.target.value })}
-        />
         <button type="button" className="btn small" onClick={() => onMove(-1)} disabled={!canUp}>
           上へ
         </button>
@@ -1020,7 +1079,8 @@ function AreaCard({
       </label>
       <div className={overId === peopleId ? "people-zone over" : "people-zone"} data-drop={peopleId}>
         {area.people.map((person) => (
-          <PersonChip key={person.id} person={person} selected={selectedId === person.id} onPointerDown={onPointerDown} />
+          <PersonChip key={person.id} person={person} workType={person.kind === "staff" ? undefined : area.workType}
+            selected={selectedId === person.id} onPointerDown={onPointerDown} />
         ))}
         {area.people.length === 0 && <span className="muted">利用者をドロップ</span>}
       </div>

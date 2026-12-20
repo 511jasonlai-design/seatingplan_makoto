@@ -1,7 +1,7 @@
 import { defaultSettings } from "./defaults";
 import { boundaries } from "./quarter";
 import { validateTimes } from "./seat-times";
-import { alignSlot } from "./slot-ops";
+import { alignSlot, workConflict } from "./slot-ops";
 import type {
   AreaTemplate,
   NoteTemplate,
@@ -153,7 +153,7 @@ function namedList<T>(
   return items;
 }
 
-export function validateSlots(value: unknown, settings: Settings): Record<string, SlotState> {
+export function validateSlots(value: unknown, settings: Settings, previous?: Record<string, SlotState>): Record<string, SlotState> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new ValidationError("配置データの形式が正しくありません");
   }
@@ -165,6 +165,8 @@ export function validateSlots(value: unknown, settings: Settings): Record<string
     if (!ID_RE.test(key)) throw new ValidationError("時間帯の形式が正しくありません");
     slots[key] = validateSlot(source[key], settings, key);
   }
+  const conflict = workConflict(slots, undefined, previous);
+  if (conflict) throw new ValidationError(conflict);
   return slots;
 }
 
@@ -178,7 +180,7 @@ function validateSlot(value: unknown, settings: Settings, slotId: string): SlotS
   const memo = cleanText(row.memo ?? "", 2000);
   if (!Array.isArray(row.areas) || row.areas.length > 40) throw new ValidationError("作業場所が多すぎます");
   const areaIds = new Set<string>();
-  const areas = row.areas.map((item) => {
+  const areas = row.areas.map((item): SlotState["areas"][number] => {
     if (!item || typeof item !== "object") throw new ValidationError("作業場所の形式が正しくありません");
     const area = item as Record<string, unknown>;
     const id = cleanId(area.id);
@@ -186,7 +188,12 @@ function validateSlot(value: unknown, settings: Settings, slotId: string): SlotS
     if (!id || !name) throw new ValidationError("作業場所の名前を入力してください");
     if (areaIds.has(id)) throw new ValidationError("作業場所が重複しています");
     areaIds.add(id);
+    const workType = area.workType;
+    if (workType !== undefined && workType !== "" && workType !== "就労" && workType !== "支援") {
+      throw new ValidationError("就労種別を確認してください");
+    }
     return {
+      workType,
       id,
       name,
       tanto: cleanText(area.tanto ?? "", 200).trim(),

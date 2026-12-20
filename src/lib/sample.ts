@@ -1,4 +1,4 @@
-import { emptySlot, seatKey } from "./slot-ops";
+import { emptySlot, movePerson, seatKey } from "./slot-ops";
 import type { PersonRef, Settings, SlotState } from "./types";
 
 export const sampleUserRows: { id: string; number: number; name: string }[] = [
@@ -56,6 +56,19 @@ function note(slot: SlotState, id: string, value: string) {
   if (found) found.value = value;
 }
 
+// 見本も編集後は sample が残る。初回保存前の旧見本だけ、同じ企業の就労欄に揃える。
+export function readDaySlots(data: Record<string, unknown>, version: number): Record<string, SlotState> {
+  if (!data.slots || typeof data.slots !== "object") return {};
+  const slots = data.slots as Record<string, SlotState>;
+  if (data.sample !== true || version !== 1 || !Array.isArray(slots.t1000?.areas)) return slots;
+  let mid = slots.t1000;
+  for (const [company, id] of [["momo", "sample_u10"], ["sunray", "sample_u13"]]) {
+    const person = mid.areas.find(a => a.id === `area-${company}-support`)?.people.find(p => p.id === id);
+    if (person) mid = movePerson(mid, person, { type: "area-people", areaId: `area-${company}-work` });
+  }
+  return { ...slots, t1000: mid };
+}
+
 export function buildSampleSlots(settings: Settings): { today: Record<string, SlotState>; yesterday: Record<string, SlotState> } {
   const present = sampleUserRows.filter((item) => item.number !== 16).map((item) => user(item.number));
   const absent = [user(16)];
@@ -97,8 +110,9 @@ export function buildSampleSlots(settings: Settings): { today: Record<string, Sl
   wilbee.name = "ウィルビー";
   wilbee.people = [user(9), user(11)];
   wilbee.tanto = "上田 碧";
-  area(mid, "area-momo-support").people = [user(8), user(10)];
-  area(mid, "area-sunray-support").people = [user(13)];
+  area(mid, "area-momo-support").people = [user(8)];
+  area(mid, "area-momo-work").people = [user(10)];
+  area(mid, "area-sunray-work").people = [user(13)];
   mid.consultation = [user(15)];
   mid.absent = absent;
   mid.attendance = present;
