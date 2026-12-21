@@ -20,6 +20,81 @@ function pushUnique(list: PersonRef[], person: PersonRef): void {
   if (!hasId(list, person.id)) list.push(person);
 }
 
+export function companyFields(area: Pick<WorkArea, "name" | "workType">) {
+  // An explicit blank overrides the suffix convention used by older boards.
+  const suffix = area.workType === undefined && /^(.+?)\s*(?:（(就労|支援)）|\((就労|支援)\))\s*$/.exec(area.name);
+  if (suffix && suffix[1].trim()) {
+    const workType = suffix[2] || suffix[3];
+    if (workType === "就労" || workType === "支援") return { name: suffix[1].trim(), workType } as const;
+  }
+  return { name: area.name, workType: area.workType ?? "" } as const;
+}
+
+export function areaLabel(area: WorkArea) {
+  return area.workType ? `${area.name}（${area.workType}）` : area.name;
+}
+
+export function workAssignments(slots: Record<string, SlotState>, exclude?: string) {
+  const groups = { 就労: new Set<string>(), 支援: new Set<string>() };
+  for (const [id, slot] of Object.entries(slots)) {
+    if (id === exclude) continue;
+    for (const area of slot.areas) {
+      if (!area.workType) continue;
+      for (const person of area.people) if (person.kind !== "staff") groups[area.workType].add(person.id);
+    }
+  }
+  return groups;
+}
+
+type WorkGroups = ReturnType<typeof workAssignments>;
+
+function workTypeFor(groups: WorkGroups, id: string): WorkArea["workType"] {
+  return groups.支援.has(id) ? "支援" : groups.就労.has(id) ? "就労" : "";
+}
+
+export function attendanceWork(here: WorkGroups, other: WorkGroups, id: string) {
+  const currentType = workTypeFor(here, id);
+  const otherType = workTypeFor(other, id);
+  return {
+    workType: currentType || otherType,
+    otherType,
+    mixed: (here.就労.has(id) && other.支援.has(id)) || (here.支援.has(id) && other.就労.has(id)),
+  };
+}
+
+export function dailyWorkers(slots: Record<string, SlotState>) {
+  return workAssignments(slots).就労.size;
+}
+
+export function workConflict(
+  slots: Record<string, SlotState>,
+  changed?: string,
+  previous?: Record<string, SlotState>,
+) {
+  const assignments = workAssignments(slots);
+  for (const [id, slot] of Object.entries(slots)) {
+    if (changed && id !== changed) continue;
+    for (const area of slot.areas) {
+      if (!area.workType) continue;
+      const opposite = area.workType === "就労" ? "支援" : "就労";
+      // 旧データに混在が残っていても、無関係な編集や一人ずつの修正を妨げない。
+      const before = previous?.[id]?.areas.find(a => a.id === area.id && a.workType === area.workType);
+      const person = area.people.find(p =>
+        p.kind !== "staff" && assignments[opposite].has(p.id) &&
+        !before?.people.some(old => old.kind !== "staff" && old.id === p.id)
+      );
+      if (person) return `${person.name}さんは同日の「${opposite}」に配置済みです。「${area.workType}」には配置できません。`;
+    }
+  }
+  return "";
+}
+
+export const WORKER_LIMIT = 20;
+
+export function printError(count: number) {
+  return count > WORKER_LIMIT ? `印刷NG：施設外就労人数が${count}人です。${WORKER_LIMIT}人以下にしてください。` : "";
+}
+
 function areaById(slot: SlotState, id: string): WorkArea | undefined {
   return slot.areas.find((area) => area.id === id);
 }
@@ -217,7 +292,7 @@ export function emptySlot(settings: Settings, previous?: SlotState | null): Slot
     seats,
     areas: areaSource.map((area) => ({
       id: area.id,
-      name: area.name,
+      ...companyFields(area),
       tanto: "",
       people: [],
       staff: [],
@@ -238,7 +313,7 @@ export function alignSlot(raw: Partial<SlotState> | null | undefined, settings: 
   if (Array.isArray(raw.absent)) base.absent = raw.absent;
   if (Array.isArray(raw.staffOnDuty)) base.staffOnDuty = raw.staffOnDuty;
   if (typeof raw.memo === "string") base.memo = raw.memo;
-  if (Array.isArray(raw.areas)) base.areas = raw.areas;
+  if (Array.isArray(raw.areas)) base.areas = raw.areas.map(area => ({ ...area, ...companyFields(area) }));
   if (Array.isArray(raw.notes)) base.notes = raw.notes;
   const seats: SlotState["seats"] = {};
   const incoming = raw.seats ?? {};
@@ -387,8 +462,8 @@ export function locationLabel(slot: SlotState, personId: string, tables: TableCo
     return `${table?.label ?? tableId} ${num}`;
   }
   for (const area of slot.areas) {
-    if (area.people.some((person) => person.id === personId)) return area.name;
-    if (area.staff.some((person) => person.id === personId)) return `${area.name}（職員）`;
+    if (area.people.some((person) => person.id === personId)) return areaLabel(area);
+    if (area.staff.some((person) => person.id === personId)) return `${areaLabel(area)}（職員）`;
   }
   if (slot.consultation.some((person) => person.id === personId)) return "相談";
   if (slot.absent.some((person) => person.id === personId)) return "欠席";

@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultSettings } from "./defaults";
+import { buildSampleSlots, readDaySlots } from "./sample";
 import { parseRosterText } from "./parse-roster";
 import {
   emptySlot,
+  dailyWorkers,
+  workAssignments,
+  attendanceWork,
+  workConflict,
+  printError,
+  areaLabel,
   locate,
   materializeSlots,
   movePerson,
@@ -14,6 +21,144 @@ import type { PersonRef } from "./types";
 import { validateSettings, validateSlots } from "./validate";
 
 const settings = defaultSettings();
+
+function oldSample() {
+  const day = buildSampleSlots(settings).today;
+  for (const [company, number] of [["momo", 10], ["sunray", 13]] as const) {
+    const user = day.t1000.attendance.find(p => p.number === number)!;
+    day.t1000 = movePerson(day.t1000, user, { type: "area-people", areaId: `area-${company}-support` });
+  }
+  return day;
+}
+
+test("新しい見本と未編集の旧見本は就労と支援が重ならず、編集済みの記録は維持する", () => {
+  const { today, yesterday } = buildSampleSlots(settings);
+  for (const day of [today, yesterday]) assert.doesNotThrow(() => validateSlots(day, settings));
+  const slots = oldSample();
+  assert.ok(workConflict(slots));
+  assert.deepEqual(readDaySlots({ sample: true, slots }, 1), today);
+  assert.equal(readDaySlots({ sample: true, slots }, 2), slots);
+  assert.equal(readDaySlots({ sample: false, slots }, 1), slots);
+  assert.ok(workConflict(slots));
+});
+
+test("旧データの混在が別人の座席・未配置からの就労登録と保存を妨げない", () => {
+  const before = oldSample();
+  for (const number of [4, 7]) {
+    const user = before.t0900.attendance.find(p => p.number === number)!;
+    const t0900 = movePerson(before.t0900, user, { type: "area-people", areaId: "area-tsurusaki" });
+    const next = { ...before, t0900 };
+    assert.equal(workConflict(next, "t0900", before), "");
+    assert.equal(dailyWorkers(validateSlots(next, settings, before)), 6);
+    assert.throws(() => validateSlots(next, settings), /配置済み/);
+  }
+});
+
+test("既存の混在があっても新たな混在は本人の名前で拒否し、解除後の復元も防ぐ", () => {
+  const before = oldSample();
+  for (const [id, number, areaId] of [["t0900", 8, "area-tsurusaki"], ["t1000", 14, "area-sunray-support"]] as const) {
+    const user = before[id].attendance.find(p => p.number === number)!;
+    const next = { ...before, [id]: movePerson(before[id], user, { type: "area-people", areaId }) };
+    assert.ok(workConflict(next, id, before).startsWith(user.name));
+    assert.throws(() => validateSlots(next, settings, before), new RegExp(user.name));
+  }
+  const user = before.t1000.attendance.find(p => p.number === 13)!;
+  const fixed = { ...before, t1000: movePerson(before.t1000, user, { type: "pool" }) };
+  assert.doesNotThrow(() => validateSlots(fixed, settings, before));
+  assert.throws(() => validateSlots(before, settings, fixed), new RegExp(user.name));
+});
+
+test("施設内から移動すると当該時間の種別で色分けし、解除後は別時間の種別を使う", () => {
+  const user = person("a", "例A");
+  const morning = emptySlot(settings);
+  morning.attendance = [user];
+  morning.seats["A:1"] = user;
+  const later = emptySlot(settings);
+  const status = () => attendanceWork(workAssignments({ morning }), workAssignments({ later }), user.id);
+  assert.deepEqual(status(), { workType: "", otherType: "", mixed: false });
+  for (const type of ["就労", "支援"] as const) {
+    const area = morning.areas[0];
+    area.workType = type;
+    const moved = movePerson(morning, user, { type: "area-people", areaId: area.id });
+    const other = workAssignments({ later });
+    assert.deepEqual(attendanceWork(workAssignments({ moved }), other, user.id),
+      { workType: type, otherType: "", mixed: false });
+    const cleared = movePerson(moved, user, { type: "pool" });
+    assert.equal(attendanceWork(workAssignments({ cleared }), other, user.id).workType, "");
+  }
+  later.areas[0].people = [user];
+  later.areas[0].workType = "就労";
+  assert.deepEqual(status(), { workType: "就労", otherType: "就労", mixed: false });
+});
+
+test("別時間の種別を取得し、就労と支援の混在を両方向で拒否する", () => {
+  const morning = emptySlot(settings);
+  const later = emptySlot(settings);
+  const a = person("a", "例A");
+  const b = person("b", "例B");
+  morning.attendance = later.attendance = [a, b];
+  morning.areas[0].workType = "就労";
+  morning.areas[0].people = [a];
+  morning.areas[1].workType = "支援";
+  morning.areas[1].people = [b];
+  const day = { t0900: morning, t1000: later };
+  assert.deepEqual([...workAssignments(day, "t1000").就労], ["a"]);
+  assert.deepEqual([...workAssignments(day, "t1000").支援], ["b"]);
+  assert.equal(workAssignments(day, "t0900").就労.size, 0);
+  for (const [type, who] of [["就労", b], ["支援", a]] as const) {
+    later.areas[0].people = [who];
+    later.areas[0].workType = type;
+    assert.ok(workConflict(day, "t1000"));
+    assert.throws(() => validateSlots(day, settings), /配置済み/);
+    later.areas[0].workType = "";
+    assert.equal(workConflict(day), "");
+  }
+});
+
+test("重複を除いた20人は印刷可、21人は保存可で印刷NG", () => {
+  const first = emptySlot(settings);
+  const next = emptySlot(settings);
+  const users = Array.from({length: 21}, (_, i) => person("p" + i, "例" + i, "user", i + 1));
+  first.attendance = next.attendance = users;
+  first.areas[0].workType = next.areas[0].workType = "就労";
+  first.areas[0].people = users.slice(0, 20);
+  next.areas[0].people = [users[0]];
+  const day = { t0900: first, t1000: next };
+  assert.equal(printError(dailyWorkers(day)), "");
+  next.areas[0].people.push(users[20]);
+  assert.match(printError(dailyWorkers(validateSlots(day, settings))), /NG.*21人/);
+});
+
+test("旧形式の企業を分離し、空欄への変更と企業名を保存する", () => {
+  const slot = emptySlot(settings);
+  const area = slot.areas[0];
+  delete area.workType;
+  area.name = "例社（支援）";
+  const saved = validateSlots({ t0900: slot }, settings).t0900;
+  assert.equal(saved.areas[0].name, "例社");
+  assert.equal(saved.areas[0].workType, "支援");
+  assert.equal(areaLabel(saved.areas[0]), "例社（支援）");
+  saved.areas[0].workType = "";
+  const restored = materializeSlots(validateSlots({ t0900: saved }, settings), settings);
+  assert.equal(restored.t0900.areas[0].workType, "");
+  assert.equal(areaLabel(restored.t0900.areas[0]), "例社");
+  assert.throws(() => validateSlots({ t0900: { ...slot, areas: [{ ...area, workType: "その他" }] } }, settings), /就労種別/);
+});
+
+test("当日就労は時間帯をまたいで重複を除き、支援・空欄・職員を含めない", () => {
+  const first = emptySlot(settings);
+  const [work, support, other] = first.areas;
+  work.workType = "就労";
+  work.people = [person("a", "例A")];
+  work.staff = [person("s", "職員", "staff")];
+  support.workType = "支援";
+  support.people = [person("b", "例B")];
+  other.workType = "";
+  other.people = [person("c", "例C")];
+  const second = emptySlot(settings, first);
+  second.areas[0].people = [person("a", "例A"), person("d", "例D")];
+  assert.equal(dailyWorkers({ first, second }), 2);
+});
 
 function person(id: string, name: string, kind: PersonRef["kind"] = "user", number: number | null = 1): PersonRef {
   return { id, name, number, kind };

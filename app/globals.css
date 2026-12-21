@@ -332,7 +332,24 @@ button.seat-period:hover { cursor: pointer; background: #fbd3a7; }
   align-items: center;
   flex-wrap: wrap;
 }
-.area-head input { flex: 1; min-width: 120px; font-weight: 700; }
+.daily-workers {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 4px 10px; padding: 10px 16px; background: #145741; color: white;
+  border-radius: 8px; font-size: 17px; font-weight: 700; line-height: 1.4;
+}
+.daily-workers small { display: block; font-size: 13px; font-weight: 500; }
+.daily-workers strong { font-size: 36px; line-height: 1; font-variant-numeric: tabular-nums; }
+.daily-workers strong span { font-size: 18px; margin-left: 4px; }
+.daily-workers.full { background: #ffdf91; color: #563300; }
+.daily-workers.exceeded { background: #a5222a; }
+.board .notice[role="alert"] {
+  position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+  z-index: 100; width: max-content; max-width: 92vw; pointer-events: none;
+  background: #fff7dc; color: #542d10; border: 1px solid #995020; padding: 12px;
+}
+.company-fields { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem; gap: 6px; margin-bottom: 8px; }
+.company-fields label { min-width: 0; font-size: 13px; }
+.company-fields input, .company-fields select { display: block; width: 100%; min-width: 0; margin-top: 3px; font-size: 16px; font-weight: 700; }
 .tanto { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
 .tanto input { flex: 1; }
 .people-zone, .staff-zone {
@@ -370,6 +387,9 @@ button.seat-period:hover { cursor: pointer; background: #fbd3a7; }
 }
 .chip.staff { border-left-color: #3d6d86; background: var(--staff); }
 .chip.guest { border-style: dashed; }
+.chip[data-work-type="支援"] { background: #ffe0e0; }
+.chip[data-work-type="就労"] { background: #fff3b8; }
+.chip[data-other-type] { flex-wrap: wrap; }
 .chip.selected { outline: 3px solid var(--persimmon); }
 .chip-name { font-weight: 700; }
 .chip-loc { color: var(--muted); font-size: 0.82rem; margin-left: auto; }
@@ -459,7 +479,8 @@ button.seat-period:hover { cursor: pointer; background: #fbd3a7; }
 .print-floor .table-cap { font-size: 8pt; }
 
 @media (max-width: 980px) {
-  .workspace, .roster-grid, .bins { grid-template-columns: 1fr; }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .roster-grid, .bins { grid-template-columns: 1fr; }
   .dock { order: -1; position: sticky; top: 0; z-index: 5; max-height: 38vh; background: var(--paper); }
   .table-edit { grid-template-columns: 1fr; }
   .nav-inner { padding-right: 8px; }

@@ -6,9 +6,11 @@ import { newId } from "./people";
 import { parseRosterText } from "./parse-roster";
 import type { LocationId } from "./locations";
 import { ensureReady } from "./seed";
+import { readDaySlots } from "./sample";
+import { materializeSlots } from "./slot-ops";
 import { emptySchedule, normalizeSchedule } from "./schedule";
 import type { SheetPayload } from "./sheet-types";
-import type { DataSpace, PersonRow, ScheduleData, Settings, SlotState } from "./types";
+import type { DataSpace, PersonRow, ScheduleData, Settings } from "./types";
 import { ValidationError, cleanName, validateSettings, validateSlots } from "./validate";
 
 type PersonDb = {
@@ -289,7 +291,7 @@ export async function getDay(space: DataSpace, location: LocationId, date: strin
   );
   if (rows.length === 0) return { date, version: 0, sample: false, slots: {}, updatedAt: null };
   const data = asRecord(rows[0].data);
-  const slots = data.slots && typeof data.slots === "object" ? (data.slots as Record<string, unknown>) : {};
+  const slots = readDaySlots(data, asNumber(rows[0].version));
   return {
     date,
     version: asNumber(rows[0].version),
@@ -309,12 +311,14 @@ export async function saveDay(
 ): Promise<{ version: number } | { conflict: true }> {
   if (!isIsoDate(date)) throw new ValidationError("日付が正しくありません");
   const { settings } = await loadSettings(space, location);
-  const slots: Record<string, SlotState> = validateSlots(slotsInput, settings);
   const existing = await sql<{ version: unknown; data: unknown }>(
     `select version, data from day_records where space = $1 and location = $2 and day = $3::date`,
     [space, location, date],
   );
-  const sample = existing.length > 0 && asRecord(existing[0].data).sample === true;
+  const data = asRecord(existing[0]?.data);
+  const sample = data.sample === true;
+  const previous = existing.length ? materializeSlots(readDaySlots(data, asNumber(existing[0].version)), settings) : undefined;
+  const slots = validateSlots(slotsInput, settings, previous);
   const payload = JSON.stringify({ sample, slots });
   if (existing.length === 0) {
     if (!allowBurst(`day:${space}:${location}`, 30, 60_000)) {
