@@ -307,6 +307,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
   background: #fff8ea;
 }
 .special-box h3 { margin: 0 0 4px; }
+.special-time { margin: 0 0 4px; font-weight: 700; color: #3d4f46; }
 .special-area-monitoring, .special-box.special-area-monitoring { background: #eef4ff; border-color: #2c4d86; }
 .special-area-meeting, .special-box.special-area-meeting { background: #f6eefe; border-color: #6a3d86; }
 .areas {
