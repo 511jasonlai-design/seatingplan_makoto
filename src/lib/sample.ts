@@ -1,5 +1,5 @@
-import { emptySlot, movePerson, seatKey } from "./slot-ops";
-import type { PersonRef, Settings, SlotState } from "./types";
+import { emptySlot, movePerson, seatKey, timedPerson } from "./slot-ops";
+import type { PersonRef, Settings, SlotState, TimedPerson } from "./types";
 
 export const sampleUserRows: { id: string; number: number; name: string }[] = [
   { id: "sample_u01", number: 1, name: "山田 太郎" },
@@ -41,8 +41,12 @@ function staff(index: number): PersonRef {
   return { id: row.id, name: row.name, number: null, kind: "staff" };
 }
 
+function full(slot: SlotState, person: PersonRef): TimedPerson {
+  return timedPerson(person, slot.quarterCount);
+}
+
 function put(slot: SlotState, tableId: string, seat: number, person: PersonRef | null) {
-  slot.seats[seatKey(tableId, seat)] = person;
+  slot.seats[seatKey(tableId, seat)] = person ? [full(slot, person)] : [];
 }
 
 function area(slot: SlotState, id: string) {
@@ -88,12 +92,12 @@ export function buildSampleSlots(settings: Settings): { today: Record<string, Sl
   put(morning, "C", 10, user(11));
   put(morning, "E", 19, user(12));
   const momo = area(morning, "area-momo-work");
-  momo.people = [user(13), user(14)];
+  momo.people = [full(morning, user(13)), full(morning, user(14))];
   momo.tanto = "青木 直樹";
-  momo.staff = [staff(0)];
-  area(morning, "area-sunray-work").people = [user(10)];
+  momo.staff = [full(morning, staff(0))];
+  area(morning, "area-sunray-work").people = [full(morning, user(10))];
   area(morning, "area-sunray-work").tanto = "石川 真由";
-  morning.consultation = [user(15)];
+  morning.consultation = [full(morning, user(15))];
   note(morning, "note-support", "青木 直樹");
   note(morning, "note-transport", "8時台あり");
   morning.memo = "見本の配置です。氏名は架空です。実名は名簿画面から取り込んでください。";
@@ -108,12 +112,12 @@ export function buildSampleSlots(settings: Settings): { today: Record<string, Sl
   put(mid, "F", 21, user(6));
   const wilbee = area(mid, "area-a-farm-work");
   wilbee.name = "ウィルビー";
-  wilbee.people = [user(9), user(11)];
+  wilbee.people = [full(mid, user(9)), full(mid, user(11))];
   wilbee.tanto = "上田 碧";
-  area(mid, "area-momo-support").people = [user(8)];
-  area(mid, "area-momo-work").people = [user(10)];
-  area(mid, "area-sunray-work").people = [user(13)];
-  mid.consultation = [user(15)];
+  area(mid, "area-momo-support").people = [full(mid, user(8))];
+  area(mid, "area-momo-work").people = [full(mid, user(10))];
+  area(mid, "area-sunray-work").people = [full(mid, user(13))];
+  mid.consultation = [full(mid, user(15))];
   mid.absent = absent;
   mid.attendance = present;
   note(mid, "note-transport", "片道1名");
@@ -129,7 +133,7 @@ export function buildSampleSlots(settings: Settings): { today: Record<string, Sl
   put(yesterday, "C", 9, user(3));
   put(yesterday, "C", 10, user(4));
   put(yesterday, "E", 19, user(5));
-  area(yesterday, "area-tsurusaki").people = [user(6), user(7)];
+  area(yesterday, "area-tsurusaki").people = [full(yesterday, user(6)), full(yesterday, user(7))];
   area(yesterday, "area-tsurusaki").tanto = "橋本 圭";
   note(yesterday, "note-key", "小川 彩");
   yesterday.memo = "見本（前日）です。";

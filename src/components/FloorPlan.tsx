@@ -1,24 +1,22 @@
 "use client";
 
+import { isFullSpan, spanLabel } from "@/lib/quarter";
 import { seatKey } from "@/lib/slot-ops";
-import { seatRows } from "@/lib/seat-times";
-import type { SeatEdit } from "./SeatTimeDialog";
-import type { PersonRef, TableConfig, TableZone, SlotState } from "@/lib/types";
+import type { DragPerson, TableConfig, TableZone, TimedPerson } from "@/lib/types";
 
 type Props = {
   tables: TableConfig[];
-  slot: SlotState;
-  times: string[];
-  onEdit?: (edit: SeatEdit) => void;
+  seats: Record<string, TimedPerson[]>;
+  times?: string[];
   overId?: string | null;
   selectedId?: string | null;
   mode?: "screen" | "print";
-  onPointerDown?: (event: React.PointerEvent, person: PersonRef | null) => void;
+  onPointerDown?: (event: React.PointerEvent, person: DragPerson | null) => void;
 };
 
 const zones: TableZone[] = ["left", "top", "bottom", "extra"];
 
-export function FloorPlan({ tables, slot, times, onEdit, overId, selectedId, mode = "screen", onPointerDown }: Props) {
+export function FloorPlan({ tables, seats, times = [], overId, selectedId, mode = "screen", onPointerDown }: Props) {
   const grouped = Object.fromEntries(zones.map((zone) => [zone, tables.filter((table) => table.zone === zone)])) as Record<
     TableZone,
     TableConfig[]
@@ -33,7 +31,8 @@ export function FloorPlan({ tables, slot, times, onEdit, overId, selectedId, mod
               <TableCard
                 key={table.id}
                 table={table}
-                slot={slot} times={times} onEdit={onEdit}
+                seats={seats}
+                times={times}
                 overId={overId ?? null}
                 selectedId={selectedId ?? null}
                 interactive={interactive}
@@ -49,7 +48,8 @@ export function FloorPlan({ tables, slot, times, onEdit, overId, selectedId, mod
                 <TableCard
                   key={table.id}
                   table={table}
-                  slot={slot} times={times} onEdit={onEdit}
+                  seats={seats}
+                  times={times}
                   overId={overId ?? null}
                   selectedId={selectedId ?? null}
                   interactive={interactive}
@@ -64,7 +64,8 @@ export function FloorPlan({ tables, slot, times, onEdit, overId, selectedId, mod
                 <TableCard
                   key={table.id}
                   table={table}
-                  slot={slot} times={times} onEdit={onEdit}
+                  seats={seats}
+                  times={times}
                   overId={overId ?? null}
                   selectedId={selectedId ?? null}
                   interactive={interactive}
@@ -81,7 +82,8 @@ export function FloorPlan({ tables, slot, times, onEdit, overId, selectedId, mod
             <TableCard
               key={table.id}
               table={table}
-              slot={slot} times={times} onEdit={onEdit}
+              seats={seats}
+              times={times}
               overId={overId ?? null}
               selectedId={selectedId ?? null}
               interactive={interactive}
@@ -96,20 +98,20 @@ export function FloorPlan({ tables, slot, times, onEdit, overId, selectedId, mod
 
 function TableCard({
   table,
-  slot, times, onEdit,
+  seats,
+  times,
   overId,
   selectedId,
   interactive,
   onPointerDown,
 }: {
   table: TableConfig;
-  slot: SlotState;
+  seats: Record<string, TimedPerson[]>;
   times: string[];
-  onEdit?: (edit: SeatEdit) => void;
   overId: string | null;
   selectedId: string | null;
   interactive: boolean;
-  onPointerDown?: (event: React.PointerEvent, person: PersonRef | null) => void;
+  onPointerDown?: (event: React.PointerEvent, person: DragPerson | null) => void;
 }) {
   return (
     <section className="table-card" aria-label={table.label}>
@@ -120,18 +122,15 @@ function TableCard({
       >
         {table.seats.map((seat) => {
           const key = seatKey(table.id, seat);
-          const person = slot.seats[key] ?? null;
-          const rows = seatRows(slot, key, times.length - 1);
-          const partial = !person && rows.length > 0;
-          const canEdit = interactive && times.length > 1 && person?.kind !== "staff";
-          const free = rows.reduce((sum,r) => sum + r.end - r.start, 0) < times.length - 1;
+          const occupants = seats[key] ?? [];
+          const count = Math.max(times.length - 1, 1);
           const dropId = `seat:${key}`;
           const className = [
             "seat",
-            partial ? "seat-partial" : person ? "filled" : "empty",
-            person?.kind === "staff" ? "staff" : "",
+            occupants.length > 0 ? "filled" : "empty",
+            occupants.length > 0 && occupants.every((person) => person.kind === "staff") ? "staff" : "",
             overId === dropId ? "over" : "",
-            person && selectedId === person.id ? "selected" : "",
+            occupants.some((person) => person.id === selectedId) ? "selected" : "",
           ]
             .filter(Boolean)
             .join(" ");
@@ -140,23 +139,34 @@ function TableCard({
               key={key}
               className={className}
               data-drop={interactive ? dropId : undefined}
-              data-person-id={person?.id}
-              onPointerDown={interactive ? (event) => onPointerDown?.(event, person) : undefined}
+              onPointerDown={interactive ? (event) => onPointerDown?.(event, null) : undefined}
             >
               <span className="seat-no">{seat}</span>
-              {canEdit && (!partial || free) && <button type="button" className="seat-clock"
-                aria-label={table.label + seat + "番 " + (person ? "時間を編集" : "予定を追加")}
-                onClick={() => onEdit?.({ key, row: person ? rows[0] : undefined })}>
-                {person ? "時間" : "＋"}
-              </button>}
-              {person && <span className="seat-name">{person.name}</span>}
-              {partial && rows.map(row => {
-                const user = slot.attendance.find(p => p.id === row.id);
-                const content = <><b>{user?.name}</b><small>{times[row.start]}〜{times[row.end]}</small></>;
-                return interactive ?
-                  <button type="button" className="seat-period" key={row.start}
-                    onClick={() => onEdit?.({ key, row })}>{content}</button> :
-                  <span className="seat-period" key={row.start}>{content}</span>;
+              {occupants.map((person) => {
+                const full = isFullSpan(person.start, person.end, count);
+                const label = full ? "" : spanLabel(times, person.start, person.end);
+                const dragPerson: DragPerson = {
+                  ...person,
+                  drag: { kind: "placed", place: { type: "seat", key }, start: person.start, end: person.end },
+                };
+                return (
+                  <div
+                    key={`${person.id}-${person.start}`}
+                    className={["seat-chip", full ? "" : "short", selectedId === person.id ? "selected" : ""].filter(Boolean).join(" ")}
+                    data-person-id={person.id}
+                    onPointerDown={
+                      interactive
+                        ? (event) => {
+                            event.stopPropagation();
+                            onPointerDown?.(event, dragPerson);
+                          }
+                        : undefined
+                    }
+                  >
+                    <span className="seat-name">{person.name}</span>
+                    {label ? <span className="seat-time">{label}</span> : null}
+                  </div>
+                );
               })}
             </div>
           );

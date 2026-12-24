@@ -1,3 +1,4 @@
+import { SPECIAL_AREAS } from "./special-areas";
 import type { AreaTemplate, NoteTemplate, Settings, SlotConfig, TableConfig } from "./types";
 
 export const defaultSlots: SlotConfig[] = [
@@ -32,8 +33,7 @@ export const defaultAreas: AreaTemplate[] = [
   { id: "area-b-farm-work", name: "B農園（就労）" },
   { id: "area-b-farm-support", name: "B農園（支援）" },
   { id: "area-office", name: "事務作業" },
-  { id: "area-monitoring", name: "外部の人とのモニタリング" },
-  { id: "area-meeting", name: "内部の個別支援計画作成会議" },
+  ...SPECIAL_AREAS,
 ];
 
 export const defaultNotes: NoteTemplate[] = [

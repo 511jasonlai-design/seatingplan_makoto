@@ -6,33 +6,62 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/lib/client";
 import { addIsoDays, formatJaDate, formatJaTime, isIsoDate, todayTokyo, weekdayLabels, weekdayMon1 } from "@/lib/dates";
 import { newId, personLabel } from "@/lib/people";
+import { isFullSpan, slotTimes, spanLabel } from "@/lib/quarter";
+import { isSpecialAreaId, regularAreas, specialAreasOf } from "@/lib/special-areas";
 import {
+  addTemporaryToSlots,
+  applyTemporaryToSlots,
+  removeTemporaryFromSlots,
+  isTemporaryAttendee,
+  scheduledUserIds,
+  temporaryCandidates,
+  temporaryPeople,
+} from "@/lib/temporary";
+import {
+  applySpanEdit,
+  areaLabel,
+  assignPerson,
+  attendanceWork,
   clone,
+  dailyWorkers,
   locationLabel,
   movePerson,
   parseDropId,
+  parsePlaceId,
+  partialAttendance,
+  placeCaption,
   placedAttendance,
+  previewSpan,
+  remapQuarter,
   removePersonEntirely,
+  removeSpanAt,
   setAttendance,
   setStaffOnDuty,
   slotHasPlacements,
   slotsForDay,
-  dailyWorkers,
+  unplacedAttendance,
   WORKER_LIMIT,
   workAssignments,
-  attendanceWork,
   workConflict,
   printError,
-  areaLabel,
-  unplacedAttendance,
 } from "@/lib/slot-ops";
-import type { PersonRef, PersonRow, ScheduleData, Settings, SlotState, WorkArea } from "@/lib/types";
+import type {
+  DragPerson,
+  PersonRef,
+  PersonRow,
+  PlaceTarget,
+  ScheduleData,
+  Settings,
+  SlotState,
+  SpanEdit,
+  TimedPerson,
+  WorkArea,
+} from "@/lib/types";
 import { useLocation } from "./LocationProvider";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { boundaries } from "@/lib/quarter";
-import { SeatTimeDialog, type SeatEdit } from "./SeatTimeDialog";
 import { FloorPlan } from "./FloorPlan";
 import { PeoplePicker } from "./PeoplePicker";
+import { SpanEditor } from "./SpanEditor";
 import { usePointerAssign } from "./usePointerAssign";
 
 type DayResponse = {
@@ -40,6 +69,7 @@ type DayResponse = {
   version: number;
   sample: boolean;
   slots: Record<string, unknown>;
+  temporary?: string[];
   updatedAt: string | null;
 };
 
@@ -65,13 +95,15 @@ export function BoardApp() {
   const [conflict, setConflict] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState("");
-  const [picker, setPicker] = useState<null | "users" | "staff">(null);
+  const [picker, setPicker] = useState<null | "users" | "staff" | "temporary">(null);
+  const [temporaryIds, setTemporaryIds] = useState<string[]>([]);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [guestName, setGuestName] = useState("");
   const [staffName, setStaffName] = useState("");
   const [tick, setTick] = useState(0);
   const [undoCount, setUndoCount] = useState(0);
   const [schedule, setSchedule] = useState<ScheduleData>({ days: { "1": {}, "2": {}, "3": {}, "4": {}, "5": {} } });
+  const [edit, setEdit] = useState<SpanEdit | null>(null);
 
   const slotsRef = useRef(slots);
   slotsRef.current = slots;
@@ -95,39 +127,75 @@ export function BoardApp() {
   conflictRef.current = conflict;
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushing = useRef(false);
-  const undoRef = useRef<Record<string, SlotState>[]>([]);
+  const undoRef = useRef<{ slots: Record<string, SlotState>; temporary: string[] }[]>([]);
+  const temporaryRef = useRef(temporaryIds);
+  temporaryRef.current = temporaryIds;
 
   const slot = slotId ? slots[slotId] : undefined;
-  const [edit, setEdit] = useState<SeatEdit | null>(null);
-  const { bind, selected, ghost, overId, clear } = usePointerAssign((person, dropId) => {
-    if (conflictRef.current) return;
-    const id = slotIdRef.current;
-    if (!id) return;
-    const to = parseDropId(dropId);
-    const current = slotsRef.current[id];
-    if (!to || !current) return;
-    const bookings = current.timed?.filter(r => r.id === person.id) ?? [];
-    if (to.type === "seat" && (bookings.length || current.timed?.some(r => r.key === to.key))) {
-      if (bookings.length === 1 && bookings[0].key !== to.key) {
-        setEdit({ key: bookings[0].key, row: bookings[0], destination: to.key });
-      } else if (!bookings.length && unplacedAttendance(current).some(p => p.id === person.id) &&
-          current.timed!.filter(r => r.key === to.key).reduce((n,r) => n+r.end-r.start,0) <
-            boundaries(settingsRef.current?.slots.find(s => s.id === id)?.label ?? "").length - 1) {
-        setEdit({ key: to.key, personId: person.id });
-      } else setNotice("変更したい席の名前または「時間」を押してください。");
-      return;
-    }
-    if (bookings.length && to.type !== "tanto" && !window.confirm("この時間枠の座席予定をすべて外して移動しますか？")) return;
-    const next = movePerson(current, person, to);
-    if (next === current) return;
-    replaceSlot(next, true);
-  });
 
-  function composeDay(stored: unknown, day: string, currentSettings: Settings) {
+  function openPlaced(person: DragPerson, dropId: string | null) {
+    if (person.drag?.kind !== "placed") return;
+    const origin = person.drag;
+    const parsed = dropId ? parsePlaceId(dropId) : null;
+    const same =
+      !parsed ||
+      (parsed.type === origin.place.type &&
+        (parsed.type === "seat" && origin.place.type === "seat"
+          ? parsed.key === origin.place.key
+          : parsed.type === "consult" ||
+            ((parsed.type === "area-people" || parsed.type === "area-staff") &&
+              "areaId" in origin.place &&
+              parsed.areaId === origin.place.areaId)));
+    setEdit({
+      person: { id: person.id, name: person.name, number: person.number, kind: person.kind },
+      origin: { place: origin.place, start: origin.start },
+      start: origin.start,
+      end: origin.end,
+      target: same ? null : parsed,
+      split: origin.start,
+    });
+  }
+
+  const { bind, selected, ghost, overId } = usePointerAssign(
+    (person, dropId) => {
+      if (conflictRef.current) return;
+      const id = slotIdRef.current;
+      const currentSettings = settingsRef.current;
+      if (!id || !currentSettings) return;
+      const to = parseDropId(dropId);
+      const current = slotsRef.current[id];
+      if (!to || !current) return;
+      if (person.drag?.kind === "placed") {
+        if (to.type === "pool" || to.type === "duty") {
+          replaceSlot(removeSpanAt(current, person.id, person.drag.place, person.drag.start), true);
+          return;
+        }
+        if (to.type === "absent" || to.type === "tanto") {
+          const next = movePerson(current, person, to);
+          if (next !== current) replaceSlot(next, true);
+          return;
+        }
+        openPlaced(person, dropId);
+        return;
+      }
+      const result = assignPerson(current, person, to, currentSettings.tables);
+      if (result.error) {
+        setNotice(result.error);
+        return;
+      }
+      if (result.slot !== current) replaceSlot(result.slot, true);
+    },
+    (person) => openPlaced(person, null),
+  );
+
+  function composeDay(stored: unknown, day: string, currentSettings: Settings, extraIds = temporaryRef.current) {
     const people = rosterRef.current
       .filter((person) => person.active && person.kind === "user")
       .map((person) => ({ id: person.id, name: person.name, number: person.number, kind: person.kind }));
-    return slotsForDay(stored, currentSettings, scheduleRef.current, people, weekdayMon1(day));
+    const weekday = weekdayMon1(day);
+    const slots = slotsForDay(stored, currentSettings, scheduleRef.current, people, weekday);
+    const extras = temporaryPeople(extraIds, people, scheduledUserIds(scheduleRef.current, weekday));
+    return applyTemporaryToSlots(slots, extras);
   }
 
   useEffect(() => {
@@ -147,13 +215,16 @@ export function BoardApp() {
         if (cancel) return;
         rosterRef.current = rosterRes.people;
         scheduleRef.current = scheduleRes.schedule;
-        const nextSlots = composeDay(dayRes.slots, date, settingsRes.settings);
+        const nextTemporary = dayRes.temporary ?? [];
+        temporaryRef.current = nextTemporary;
+        const nextSlots = composeDay(dayRes.slots, date, settingsRes.settings, nextTemporary);
         setSettings(settingsRes.settings);
         settingsRef.current = settingsRes.settings;
         setRoster(rosterRes.people);
         setSchedule(scheduleRes.schedule);
         setSlots(nextSlots);
         slotsRef.current = nextSlots;
+        setTemporaryIds(nextTemporary);
         setVersion(dayRes.version);
         versionRef.current = dayRes.version;
         setSampleDay(dayRes.sample);
@@ -187,17 +258,20 @@ export function BoardApp() {
   useEffect(() => {
     if (status !== "ready") return;
     const timer = setInterval(() => {
-      if (dirtyRef.current || conflictRef.current || document.hidden || document.querySelector("dialog[open]")) return;
+      if (dirtyRef.current || conflictRef.current || document.hidden) return;
       const active = document.activeElement;
       if (active && ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)) return;
       const currentSettings = settingsRef.current;
       if (!currentSettings) return;
       void api<DayResponse>(`/api/days/${dateRef.current}`)
         .then((day) => {
-          if (document.querySelector("dialog[open]") || dirtyRef.current || conflictRef.current || day.version === versionRef.current) return;
-          const next = composeDay(day.slots, dateRef.current, currentSettings);
+          if (dirtyRef.current || conflictRef.current || day.version === versionRef.current) return;
+          const nextTemporary = day.temporary ?? [];
+          temporaryRef.current = nextTemporary;
+          const next = composeDay(day.slots, dateRef.current, currentSettings, nextTemporary);
           setSlots(next);
           slotsRef.current = next;
+          setTemporaryIds(nextTemporary);
           setVersion(day.version);
           versionRef.current = day.version;
           setSampleDay(day.sample);
@@ -210,7 +284,7 @@ export function BoardApp() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (edit || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       event.preventDefault();
@@ -244,7 +318,7 @@ export function BoardApp() {
     try {
       const saved = await api<{ version: number }>(`/api/days/${day}?location=${encodeURIComponent(loc)}`, {
         method: "PUT",
-        body: JSON.stringify({ slots: snapshot, version: ver, force }),
+        body: JSON.stringify({ slots: snapshot, version: ver, force, temporary: temporaryRef.current }),
       });
       if (dateRef.current !== day || locationRef.current !== loc) return;
       versionRef.current = saved.version;
@@ -272,9 +346,29 @@ export function BoardApp() {
     if (dirtyRef.current && !conflictRef.current) void flush(false);
   }
 
+  function replaceDay(nextSlots: Record<string, SlotState>, nextTemporary: string[], recordUndo: boolean) {
+    const current = slotsRef.current;
+    const issue = workConflict(nextSlots, undefined, current);
+    if (issue) {
+      setNotice(issue);
+      return false;
+    }
+    if (recordUndo) {
+      undoRef.current.push({ slots: clone(current), temporary: [...temporaryRef.current] });
+      if (undoRef.current.length > 30) undoRef.current.shift();
+      setUndoCount(undoRef.current.length);
+    }
+    temporaryRef.current = nextTemporary;
+    setTemporaryIds(nextTemporary);
+    setNotice(null);
+    setSlots(nextSlots);
+    scheduleSave(nextSlots);
+    return true;
+  }
+
   function replaceSlot(next: SlotState, recordUndo: boolean) {
     const id = slotIdRef.current;
-    if (!id) return;
+    if (!id) return false;
     const current = slotsRef.current;
     const updated = { ...current, [id]: next };
     const issue = workConflict(updated, id, current);
@@ -283,7 +377,7 @@ export function BoardApp() {
       return false;
     }
     if (recordUndo) {
-      undoRef.current.push(clone(current));
+      undoRef.current.push({ slots: clone(current), temporary: [...temporaryRef.current] });
       if (undoRef.current.length > 30) undoRef.current.shift();
       setUndoCount(undoRef.current.length);
     }
@@ -294,16 +388,35 @@ export function BoardApp() {
   }
 
   function undo() {
-    const prev = undoRef.current.pop();
-    setUndoCount(undoRef.current.length);
+    setEdit(null);
+    const prev = undoRef.current[undoRef.current.length - 1];
     if (!prev || conflictRef.current) return;
-    const issue = workConflict(prev, undefined, slotsRef.current);
+    const issue = workConflict(prev.slots, undefined, slotsRef.current);
     if (issue) {
       setNotice(issue);
       return;
     }
-    setSlots(prev);
-    scheduleSave(prev);
+    undoRef.current.pop();
+    setUndoCount(undoRef.current.length);
+    temporaryRef.current = prev.temporary;
+    setTemporaryIds(prev.temporary);
+    setSlots(prev.slots);
+    scheduleSave(prev.slots);
+  }
+
+  function addTemporary(people: PersonRef[]) {
+    const ids = [...temporaryRef.current];
+    for (const person of people) if (!ids.includes(person.id)) ids.push(person.id);
+    replaceDay(addTemporaryToSlots(slotsRef.current, people), ids, true);
+    setPicker(null);
+  }
+
+  function removeTemporary(id: string) {
+    replaceDay(
+      removeTemporaryFromSlots(slotsRef.current, id),
+      temporaryRef.current.filter((item) => item !== id),
+      true,
+    );
   }
 
   function goDate(next: string) {
@@ -317,6 +430,7 @@ export function BoardApp() {
   }
 
   function chooseSlot(id: string) {
+    setEdit(null);
     setSlotId(id);
     const query = new URLSearchParams(window.location.search);
     query.set("date", date);
@@ -327,13 +441,10 @@ export function BoardApp() {
   function askCopy(source: SlotState, label: string) {
     const id = slotIdRef.current;
     if (!id) return;
-    const length = boundaries(settings?.slots.find(s => s.id === id)?.label ?? "").length - 1;
-    if (source.timed?.some(row => row.end > length)) {
-      setNotice("コピー先の枠に収まらない時間指定があります。");
-      return;
-    }
     const apply = () => {
-      if (replaceSlot(clone(source), true)) setNotice(`${label} をコピーしました`);
+      const current = slotsRef.current[id];
+      const count = current?.quarterCount ?? source.quarterCount;
+      if (replaceSlot(remapQuarter(source, count), true)) setNotice(`${label} をコピーしました`);
       setConfirm(null);
     };
     const current = slotsRef.current[id];
@@ -388,9 +499,12 @@ export function BoardApp() {
   async function reloadLatest() {
     if (!settings) return;
     const day = await api<DayResponse>(`/api/days/${date}`);
-    const next = composeDay(day.slots, date, settings);
+    const nextTemporary = day.temporary ?? [];
+    temporaryRef.current = nextTemporary;
+    const next = composeDay(day.slots, date, settings, nextTemporary);
     setSlots(next);
     slotsRef.current = next;
+    setTemporaryIds(nextTemporary);
     setVersion(day.version);
     versionRef.current = day.version;
     setSampleDay(day.sample);
@@ -434,15 +548,33 @@ export function BoardApp() {
   const users = roster.filter((person) => person.kind === "user" && person.active);
   const staff = roster.filter((person) => person.kind === "staff" && person.active);
   const unplaced = unplacedAttendance(slot).filter((person) => matches(person, filter));
+  const partial = partialAttendance(slot).filter((person) => matches(person, filter));
   const placed = placedAttendance(slot);
+  const slotLabel = settings.slots.find((item) => item.id === slotId)?.label ?? "";
+  const times = slotTimes(slotLabel);
   const slotIndex = settings.slots.findIndex((item) => item.id === slotId);
-  const times = boundaries(settings.slots[slotIndex]?.label ?? "");
   const saveLabel =
     saveState === "saving" ? "保存中…" : saveState === "saved" ? `${savedAt} に保存しました` : saveState === "error" ? "保存できませんでした" : "変更すると保存されます";
 
   const total = dailyWorkers(slots);
   const other = workAssignments(slots, slotId);
   const here = workAssignments({ [slotId]: slot });
+  const workAreas = regularAreas(slot.areas);
+  const fixedAreas = specialAreasOf(slot.areas);
+  const scheduled = scheduledUserIds(schedule, weekdayMon1(date));
+  const temporarySet = new Set(temporaryIds);
+  const attendingIds = new Set(slot.attendance.map((person) => person.id));
+  const tempChoices = temporaryCandidates(users.map(rowToRef), attendingIds, scheduled);
+  const weekday = weekdayMon1(date);
+  const markedTemporary = (person: PersonRef) => isTemporaryAttendee(person, scheduled, temporarySet, weekday);
+  const spanWarning = edit ? applySpanEdit(slot, edit, settings.tables).error : "";
+  const spanPreview = edit
+    ? previewSpan(edit).map((piece) => ({
+        label: placeCaption(piece.place, slot, settings.tables),
+        text: isFullSpan(piece.start, piece.end, slot.quarterCount) ? "この時間の全部" : spanLabel(times, piece.start, piece.end),
+      }))
+    : [];
+  const spanOptions = edit ? moveOptions(slot, settings, edit.person, edit.origin.place) : [];
 
   async function openPrint() {
     const error = printError(dailyWorkers(slotsRef.current));
@@ -585,7 +717,9 @@ export function BoardApp() {
         <ul>
           <li>右（狭い画面では上）の出勤者を、座席や作業場所へドラッグします。指でもマウスでも同じです。</li>
           <li>名前を軽く押してから、置きたい場所を押しても配置できます。もう一度その名前を押すと解除します。</li>
-          <li>人がいる座席へ重ねると入れ替わります。出勤一覧へ戻すと配置が外れます。</li>
+          <li>空いている席へ置くと、その時間の全部になります。すでに一部だけ入っている席には、空いている15分から入ります。</li>
+          <li>置いた名前を押すと、開始・終了や、途中から別の席・作業場所へ移す時刻を変えられます。席から別の席へドラッグすると、移動先が入った状態で開きます。</li>
+          <li>人がその時間ずっと入っている席へ、まだどこにもいない人を重ねると入れ替わります。出勤一覧へ戻すと、その予定が外れます。</li>
           <li>まだ保存していない時間の出勤は、その曜日のスケジュールが初期値です。職員の当番は前の時間から写ります。座席ごと写すには「前の時間をコピー」です。</li>
         </ul>
       </details>
@@ -626,9 +760,11 @@ export function BoardApp() {
                   type="button"
                   className="icon-btn"
                   aria-label="このメモ欄を削除"
-                  onClick={() => patchSlot((draft) => {
-                    draft.notes = draft.notes.filter((item) => item.id !== note.id);
-                  }, true)}
+                  onClick={() =>
+                    patchSlot((draft) => {
+                      draft.notes = draft.notes.filter((item) => item.id !== note.id);
+                    }, true)
+                  }
                 >
                   ×
                 </button>
@@ -647,28 +783,48 @@ export function BoardApp() {
             </button>
           </div>
 
-          {edit && !conflictRef.current && <SeatTimeDialog slot={slot} edit={edit} tables={settings.tables} times={times}
-            close={() => setEdit(null)} save={next => { replaceSlot(next, true); setEdit(null); }} />}
-          {times.length > 1 && <div className="seat-hint">15分単位で指定するには、席の「＋」「時間」または時刻付きの名前を押します。</div>}
           <div className="floor-scroll">
             <FloorPlan
               tables={settings.tables}
-              slot={slot}
+              seats={slot.seats}
               times={times}
-              onEdit={request => { clear(); if (!conflictRef.current) setEdit(request); }}
               overId={overId}
               selectedId={selected?.id ?? null}
               onPointerDown={bind}
             />
           </div>
 
+          <div className="special-areas">
+            {fixedAreas.map((area) => (
+              <SpecialAreaBox
+                key={area.id}
+                area={area}
+                overId={overId}
+                selectedId={selected?.id ?? null}
+                times={times}
+                count={slot.quarterCount}
+                temporaryIds={temporarySet}
+                markedTemporary={markedTemporary}
+                onPointerDown={bind}
+                onTanto={(tanto) =>
+                  patchSlot((draft) => {
+                    const found = draft.areas.find((item) => item.id === area.id);
+                    if (found) found.tanto = tanto;
+                  })
+                }
+              />
+            ))}
+          </div>
+
           <div className="areas">
-            {slot.areas.map((area, index) => (
+            {workAreas.map((area, index) => (
               <AreaCard
                 key={area.id}
                 area={area}
                 overId={overId}
                 selectedId={selected?.id ?? null}
+                times={times}
+                count={slot.quarterCount}
                 onPointerDown={bind}
                 onChange={(patch) =>
                   patchSlot((draft) => {
@@ -681,14 +837,17 @@ export function BoardApp() {
                 }
                 onMove={(dir) =>
                   patchSlot((draft) => {
-                    const from = draft.areas.findIndex((item) => item.id === area.id);
+                    const regular = regularAreas(draft.areas);
+                    const from = regular.findIndex((item) => item.id === area.id);
                     const to = from + dir;
-                    if (from < 0 || to < 0 || to >= draft.areas.length) return;
-                    const [item] = draft.areas.splice(from, 1);
-                    draft.areas.splice(to, 0, item);
+                    if (from < 0 || to < 0 || to >= regular.length) return;
+                    const [item] = regular.splice(from, 1);
+                    regular.splice(to, 0, item);
+                    draft.areas = [...regular, ...specialAreasOf(draft.areas)];
                   }, true)
                 }
                 onRemove={() => {
+                  if (isSpecialAreaId(area.id)) return;
                   const run = () => {
                     patchSlot((draft) => {
                       const removed = draft.areas.find((item) => item.id === area.id);
@@ -696,7 +855,7 @@ export function BoardApp() {
                       if (!removed) return;
                       for (const person of removed.people) {
                         if (person.kind !== "staff" && !draft.attendance.some((item) => item.id === person.id)) {
-                          draft.attendance.push(person);
+                          draft.attendance.push({ id: person.id, name: person.name, number: person.number, kind: person.kind });
                         }
                       }
                     }, true);
@@ -713,7 +872,7 @@ export function BoardApp() {
                   } else run();
                 }}
                 canUp={index > 0}
-                canDown={index < slot.areas.length - 1}
+                canDown={index < workAreas.length - 1}
               />
             ))}
             <button
@@ -721,14 +880,18 @@ export function BoardApp() {
               className="btn add-area"
               onClick={() =>
                 patchSlot((draft) => {
-                  draft.areas.push({
-                    id: newId("area"),
-                    name: "新しい作業場所",
-                    workType: "",
-                    tanto: "",
-                    people: [],
-                    staff: [],
-                  });
+                  draft.areas = [
+                    ...regularAreas(draft.areas),
+                    {
+                      id: newId("area"),
+                      name: "新しい作業場所",
+                      workType: "",
+                      tanto: "",
+                      people: [],
+                      staff: [],
+                    },
+                    ...specialAreasOf(draft.areas),
+                  ];
                 }, true)
               }
             >
@@ -741,7 +904,14 @@ export function BoardApp() {
               <h3>相談</h3>
               <div className="chip-row">
                 {slot.consultation.map((person) => (
-                  <PersonChip key={person.id} person={person} selected={selected?.id === person.id} onPointerDown={bind} />
+                  <PersonChip
+                    key={`${person.id}-${person.start}`}
+                    person={person}
+                    selected={selected?.id === person.id}
+                    onPointerDown={bind}
+                    drag={{ kind: "placed", place: { type: "consult" }, start: person.start, end: person.end }}
+                    extra={shortLabel(person, slot.quarterCount, times)}
+                  />
                 ))}
                 {slot.consultation.length === 0 && <span className="muted">ここにドロップ</span>}
               </div>
@@ -763,20 +933,29 @@ export function BoardApp() {
               value={slot.memo}
               maxLength={2000}
               rows={3}
-              onChange={(event) => patchSlot((draft) => {
-                draft.memo = event.target.value;
-              })}
+              onChange={(event) =>
+                patchSlot((draft) => {
+                  draft.memo = event.target.value;
+                })
+              }
             />
           </label>
         </div>
 
         <aside className="dock">
-          <div className={`daily-workers${total > WORKER_LIMIT ? " exceeded" : total === WORKER_LIMIT ? " full" : ""}`}
-            role="status" aria-atomic="true">
-            <div>当日就労人数
+          <div
+            className={`daily-workers${total > WORKER_LIMIT ? " exceeded" : total === WORKER_LIMIT ? " full" : ""}`}
+            role="status"
+            aria-atomic="true"
+          >
+            <div>
+              当日就労人数
               <small>{total > WORKER_LIMIT ? `印刷NG・上限${WORKER_LIMIT}人` : total === WORKER_LIMIT ? "上限到達・印刷可" : "全時間帯の実人数"}</small>
             </div>
-            <strong>{total}<span>人</span></strong>
+            <strong>
+              {total}
+              <span>人</span>
+            </strong>
           </div>
           <section className={overId === "pool" ? "dock-block over" : "dock-block"} data-drop="pool">
             <div className="dock-head">
@@ -784,13 +963,17 @@ export function BoardApp() {
               <button type="button" className="btn small primary" onClick={() => setPicker("users")}>
                 出勤を選ぶ
               </button>
+              <button type="button" className="btn small" onClick={() => setPicker("temporary")}>
+                臨時出席を追加
+              </button>
             </div>
             <p className="muted">
-              未配置 {unplacedAttendance(slot).length} / 出勤 {slot.attendance.length}
+              未配置 {unplacedAttendance(slot).length} / 一部 {partialAttendance(slot).length} / 出勤 {slot.attendance.length}
             </p>
             {weekdayMon1(date) && (
               <p className="muted">初期の出勤は{weekdayLabels[String(weekdayMon1(date))]}曜の予定です。変えた人数は、この日だけに残ります。</p>
             )}
+            <p className="muted">曜日の予定にいない名簿の人は、「臨時出席を追加」でこの日だけ出席にできます。曜日別スケジュールは変わりません。</p>
             <input
               className="text"
               value={filter}
@@ -807,15 +990,37 @@ export function BoardApp() {
                   person={person}
                   selected={selected?.id === person.id}
                   onPointerDown={bind}
+                  temporary={markedTemporary(person)}
                   onRemove={
                     person.kind === "guest"
                       ? () => replaceSlot(removePersonEntirely(slot, person.id), true)
-                      : undefined
+                      : markedTemporary(person)
+                        ? () => removeTemporary(person.id)
+                        : undefined
                   }
-                  removeLabel="削除"
+                  removeLabel={markedTemporary(person) ? "臨時を解除" : "削除"}
                 />
               ))}
               {unplaced.length === 0 && <p className="muted">未配置の人はいません。出勤を選ぶか、配置済みの人を戻してください。</p>}
+            </div>
+            <h3>一部配置</h3>
+            <div className="chip-col">
+              {partial.map((person) => (
+                <PersonChip
+                  {...attendanceWork(here, other, person.id)}
+                  key={person.id}
+                  person={person}
+                  selected={selected?.id === person.id}
+                  onPointerDown={bind}
+                  extra={locationLabel(slot, person.id, settings.tables, times)}
+                  temporary={markedTemporary(person)}
+                  onRemove={() =>
+                    markedTemporary(person) ? removeTemporary(person.id) : replaceSlot(movePerson(slot, person, { type: "pool" }), true)
+                  }
+                  removeLabel={markedTemporary(person) ? "臨時を解除" : "外す"}
+                />
+              ))}
+              {partial.length === 0 && <p className="muted">途中までの人はいません。</p>}
             </div>
             <h3>配置済み</h3>
             <div className="chip-col">
@@ -827,11 +1032,11 @@ export function BoardApp() {
                   selected={selected?.id === person.id}
                   onPointerDown={bind}
                   extra={locationLabel(slot, person.id, settings.tables, times)}
-                  onRemove={() => {
-                    if (!slot.timed?.some(r => r.id === person.id) || window.confirm("この時間枠のこの人の座席予定をすべて外しますか？")) {
-                      replaceSlot(movePerson(slot, person, { type: "pool" }), true);
-                    }
-                  }}
+                  temporary={markedTemporary(person)}
+                  onRemove={() =>
+                    markedTemporary(person) ? removeTemporary(person.id) : replaceSlot(movePerson(slot, person, { type: "pool" }), true)
+                  }
+                  removeLabel={markedTemporary(person) ? "臨時を解除" : "外す"}
                 />
               ))}
             </div>
@@ -876,11 +1081,7 @@ export function BoardApp() {
                   selected={selected?.id === person.id}
                   onPointerDown={bind}
                   extra={locationLabel(slot, person.id, settings.tables, times)}
-                  onRemove={
-                    person.id.startsWith("once")
-                      ? () => replaceSlot(removePersonEntirely(slot, person.id), true)
-                      : undefined
-                  }
+                  onRemove={person.id.startsWith("once") ? () => replaceSlot(removePersonEntirely(slot, person.id), true) : undefined}
                   removeLabel="削除"
                 />
               ))}
@@ -929,7 +1130,7 @@ export function BoardApp() {
           people={[
             ...users.map(rowToRef),
             ...slot.attendance.filter((person) => person.kind === "guest"),
-            ...slot.absent,
+            ...slot.absent.filter((person) => !users.some((item) => item.id === person.id)),
           ]}
           selectedIds={slot.attendance.map((person) => person.id)}
           onClose={() => setPicker(null)}
@@ -939,19 +1140,54 @@ export function BoardApp() {
           }}
         />
       )}
+      {picker === "temporary" && (
+        <PeoplePicker
+          title="臨時出席を追加"
+          note="名簿にいて、この曜日の予定に入っていない人を、この日だけ出席にします。曜日別スケジュールは変わりません。"
+          people={tempChoices}
+          selectedIds={[]}
+          onClose={() => setPicker(null)}
+          onApply={(people) => addTemporary(people)}
+        />
+      )}
       {picker === "staff" && (
         <PeoplePicker
           title="この時間の職員"
-          people={[
-            ...staff.map(rowToRef),
-            ...slot.staffOnDuty.filter((person) => !staff.some((item) => item.id === person.id)),
-          ]}
+          people={[...staff.map(rowToRef), ...slot.staffOnDuty.filter((person) => !staff.some((item) => item.id === person.id))]}
           selectedIds={slot.staffOnDuty.map((person) => person.id)}
           onClose={() => setPicker(null)}
           onApply={(people) => {
             replaceSlot(setStaffOnDuty(slot, people), true);
             setPicker(null);
           }}
+        />
+      )}
+      {edit && (
+        <SpanEditor
+          person={edit.person}
+          times={times}
+          count={slot.quarterCount}
+          start={edit.start}
+          end={edit.end}
+          target={edit.target ? placeId(edit.target) : ""}
+          split={edit.split}
+          options={spanOptions}
+          preview={spanPreview}
+          warning={spanWarning}
+          onStart={(value) =>
+            setEdit((current) => (current ? { ...current, start: value, end: Math.max(current.end, value + 1), target: null, split: value } : current))
+          }
+          onEnd={(value) => setEdit((current) => (current ? { ...current, end: value, target: null, split: current.start } : current))}
+          onTarget={(value) => setEdit((current) => (current ? { ...current, target: value ? parsePlaceId(value) : null, split: current.start } : current))}
+          onSplit={(value) => setEdit((current) => (current ? { ...current, split: value } : current))}
+          onSave={() => {
+            const result = applySpanEdit(slot, edit, settings.tables);
+            if (!result.error && replaceSlot(result.slot, true)) setEdit(null);
+          }}
+          onDelete={() => {
+            if (replaceSlot(removeSpanAt(slot, edit.person.id, edit.origin.place, edit.origin.start), true)) setEdit(null);
+          }}
+          onClose={() => setEdit(null)}
         />
       )}
       {confirm && (
@@ -978,6 +1214,39 @@ function matches(person: PersonRef, query: string): boolean {
   return personLabel(person).includes(q);
 }
 
+function shortLabel(person: TimedPerson, count: number, times: string[]) {
+  if (isFullSpan(person.start, person.end, count)) return undefined;
+  return spanLabel(times, person.start, person.end) || undefined;
+}
+
+function placeId(place: PlaceTarget): string {
+  if (place.type === "seat") return `seat:${place.key}`;
+  if (place.type === "consult") return "consult";
+  return `${place.type}:${place.areaId}`;
+}
+
+function moveOptions(slot: SlotState, settings: Settings, person: PersonRef, origin: PlaceTarget) {
+  const options: { id: string; label: string }[] = [];
+  for (const table of settings.tables) {
+    for (const seat of table.seats) {
+      const key = `${table.id}:${seat}`;
+      if (origin.type === "seat" && origin.key === key) continue;
+      options.push({ id: `seat:${key}`, label: `${table.label} ${seat}番` });
+    }
+  }
+  for (const area of slot.areas) {
+    if (person.kind === "staff") {
+      if (!(origin.type === "area-staff" && origin.areaId === area.id)) {
+        options.push({ id: `area-staff:${area.id}`, label: `${areaLabel(area)}（職員）` });
+      }
+    } else if (!(origin.type === "area-people" && origin.areaId === area.id)) {
+      options.push({ id: `area-people:${area.id}`, label: areaLabel(area) });
+    }
+  }
+  if (origin.type !== "consult") options.push({ id: "consult", label: "相談" });
+  return options;
+}
+
 function PersonChip({
   workType,
   mixed,
@@ -985,6 +1254,8 @@ function PersonChip({
   person,
   selected,
   extra,
+  drag,
+  temporary,
   onPointerDown,
   onRemove,
   removeLabel = "外す",
@@ -992,20 +1263,36 @@ function PersonChip({
   person: PersonRef;
   selected: boolean;
   extra?: string;
+  drag?: DragPerson["drag"];
+  temporary?: boolean;
   workType?: WorkArea["workType"];
   otherType?: WorkArea["workType"];
   mixed?: boolean;
-  onPointerDown: (event: React.PointerEvent, person: PersonRef | null) => void;
+  onPointerDown: (event: React.PointerEvent, person: DragPerson | null) => void;
   onRemove?: () => void;
   removeLabel?: string;
 }) {
-  const className = ["chip", person.kind === "staff" ? "staff" : "", person.kind === "guest" ? "guest" : "", selected ? "selected" : ""]
+  const className = [
+    "chip",
+    person.kind === "staff" ? "staff" : "",
+    person.kind === "guest" ? "guest" : "",
+    selected ? "selected" : "",
+    drag?.kind === "placed" && extra ? "short" : "",
+    temporary ? "temporary" : "",
+  ]
     .filter(Boolean)
     .join(" ");
+  const dragPerson: DragPerson = { ...person, drag: drag ?? { kind: "list" } };
   return (
-    <div className={className} data-work-type={workType} data-other-type={otherType}
-      data-person-id={person.id} onPointerDown={(event) => onPointerDown(event, person)}>
+    <div
+      className={className}
+      data-work-type={workType}
+      data-other-type={otherType}
+      data-person-id={person.id}
+      onPointerDown={(event) => onPointerDown(event, dragPerson)}
+    >
       <span className="chip-name">{personLabel(person)}</span>
+      {temporary && <em className="tag">臨時</em>}
       {otherType && <small>{mixed ? "要修正：就労と支援が重複" : `別時間に${otherType}`}</small>}
       {extra && extra !== "未配置" && <span className="chip-loc">{extra}</span>}
       {onRemove && (
@@ -1017,10 +1304,81 @@ function PersonChip({
   );
 }
 
+function SpecialAreaBox({
+  area,
+  overId,
+  selectedId,
+  times,
+  count,
+  temporaryIds,
+  markedTemporary,
+  onPointerDown,
+  onTanto,
+}: {
+  area: WorkArea;
+  overId: string | null;
+  selectedId: string | null;
+  times: string[];
+  count: number;
+  temporaryIds: Set<string>;
+  markedTemporary: (person: PersonRef) => boolean;
+  onPointerDown: (event: React.PointerEvent, person: DragPerson | null) => void;
+  onTanto: (tanto: string) => void;
+}) {
+  const peopleId = `area-people:${area.id}`;
+  const staffId = `area-staff:${area.id}`;
+  const tantoId = `tanto:${area.id}`;
+  return (
+    <article className={`special-box special-${area.id}`} aria-label={area.name}>
+      <h3>{area.name}</h3>
+      <p className="muted">固定の場所です。名前の変更・移動・削除はできません。</p>
+      <label className="tanto">
+        担当
+        <input
+          data-drop={tantoId}
+          className={overId === tantoId ? "over" : ""}
+          value={area.tanto}
+          maxLength={200}
+          onChange={(event) => onTanto(event.target.value)}
+        />
+      </label>
+      <div className={overId === peopleId ? "people-zone over" : "people-zone"} data-drop={peopleId}>
+        {area.people.map((person) => (
+          <PersonChip
+            key={`${person.id}-${person.start}`}
+            person={person}
+            selected={selectedId === person.id}
+            temporary={markedTemporary(person)}
+            onPointerDown={onPointerDown}
+            drag={{ kind: "placed", place: { type: "area-people", areaId: area.id }, start: person.start, end: person.end }}
+            extra={shortLabel(person, count, times)}
+          />
+        ))}
+        {area.people.length === 0 && <span className="muted">利用者をドロップ</span>}
+      </div>
+      <div className={overId === staffId ? "staff-zone over" : "staff-zone"} data-drop={staffId}>
+        <span className="zone-label">職員</span>
+        {area.staff.map((person) => (
+          <PersonChip
+            key={`${person.id}-${person.start}`}
+            person={person}
+            selected={selectedId === person.id}
+            onPointerDown={onPointerDown}
+            drag={{ kind: "placed", place: { type: "area-staff", areaId: area.id }, start: person.start, end: person.end }}
+            extra={shortLabel(person, count, times)}
+          />
+        ))}
+      </div>
+    </article>
+  );
+}
+
 function AreaCard({
   area,
   overId,
   selectedId,
+  times,
+  count,
   canUp,
   canDown,
   onPointerDown,
@@ -1031,9 +1389,11 @@ function AreaCard({
   area: WorkArea;
   overId: string | null;
   selectedId: string | null;
+  times: string[];
+  count: number;
   canUp: boolean;
   canDown: boolean;
-  onPointerDown: (event: React.PointerEvent, person: PersonRef | null) => void;
+  onPointerDown: (event: React.PointerEvent, person: DragPerson | null) => void;
   onChange: (patch: Partial<Pick<WorkArea, "name" | "tanto" | "workType">>) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
@@ -1044,11 +1404,12 @@ function AreaCard({
   return (
     <article className="area-card">
       <div className="company-fields">
-        <label>就労先企業
-          <input className="text" value={area.name} maxLength={40}
-            onChange={(event) => onChange({ name: event.target.value })} />
+        <label>
+          就労先企業
+          <input className="text" value={area.name} maxLength={40} onChange={(event) => onChange({ name: event.target.value })} />
         </label>
-        <label>就労種別
+        <label>
+          就労種別
           <select value={area.workType ?? ""} onChange={(event) => onChange({ workType: event.target.value as WorkArea["workType"] })}>
             <option value="">空欄</option>
             <option>就労</option>
@@ -1079,15 +1440,29 @@ function AreaCard({
       </label>
       <div className={overId === peopleId ? "people-zone over" : "people-zone"} data-drop={peopleId}>
         {area.people.map((person) => (
-          <PersonChip key={person.id} person={person} workType={person.kind === "staff" ? undefined : area.workType}
-            selected={selectedId === person.id} onPointerDown={onPointerDown} />
+          <PersonChip
+            key={`${person.id}-${person.start}`}
+            person={person}
+            workType={person.kind === "staff" ? undefined : area.workType}
+            selected={selectedId === person.id}
+            onPointerDown={onPointerDown}
+            drag={{ kind: "placed", place: { type: "area-people", areaId: area.id }, start: person.start, end: person.end }}
+            extra={shortLabel(person, count, times)}
+          />
         ))}
         {area.people.length === 0 && <span className="muted">利用者をドロップ</span>}
       </div>
       <div className={overId === staffId ? "staff-zone over" : "staff-zone"} data-drop={staffId}>
         <span className="zone-label">職員</span>
         {area.staff.map((person) => (
-          <PersonChip key={person.id} person={person} selected={selectedId === person.id} onPointerDown={onPointerDown} />
+          <PersonChip
+            key={`${person.id}-${person.start}`}
+            person={person}
+            selected={selectedId === person.id}
+            onPointerDown={onPointerDown}
+            drag={{ kind: "placed", place: { type: "area-staff", areaId: area.id }, start: person.start, end: person.end }}
+            extra={shortLabel(person, count, times)}
+          />
         ))}
       </div>
     </article>

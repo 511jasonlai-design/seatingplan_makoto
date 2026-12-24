@@ -16,6 +16,7 @@ import {
   movePerson,
   setAttendance,
   unplacedAttendance,
+  timedPerson,
 } from "./slot-ops";
 import type { PersonRef } from "./types";
 import { validateSettings, validateSlots } from "./validate";
@@ -72,7 +73,7 @@ test("施設内から移動すると当該時間の種別で色分けし、解�
   const user = person("a", "例A");
   const morning = emptySlot(settings);
   morning.attendance = [user];
-  morning.seats["A:1"] = user;
+  morning.seats["A:1"] = [span(morning, user)];
   const later = emptySlot(settings);
   const status = () => attendanceWork(workAssignments({ morning }), workAssignments({ later }), user.id);
   assert.deepEqual(status(), { workType: "", otherType: "", mixed: false });
@@ -86,7 +87,7 @@ test("施設内から移動すると当該時間の種別で色分けし、解�
     const cleared = movePerson(moved, user, { type: "pool" });
     assert.equal(attendanceWork(workAssignments({ cleared }), other, user.id).workType, "");
   }
-  later.areas[0].people = [user];
+  later.areas[0].people = [span(later, user)];
   later.areas[0].workType = "就労";
   assert.deepEqual(status(), { workType: "就労", otherType: "就労", mixed: false });
 });
@@ -98,15 +99,15 @@ test("別時間の種別を取得し、就労と支援の混在を両方向で�
   const b = person("b", "例B");
   morning.attendance = later.attendance = [a, b];
   morning.areas[0].workType = "就労";
-  morning.areas[0].people = [a];
+  morning.areas[0].people = [span(morning, a)];
   morning.areas[1].workType = "支援";
-  morning.areas[1].people = [b];
+  morning.areas[1].people = [span(morning, b)];
   const day = { t0900: morning, t1000: later };
   assert.deepEqual([...workAssignments(day, "t1000").就労], ["a"]);
   assert.deepEqual([...workAssignments(day, "t1000").支援], ["b"]);
   assert.equal(workAssignments(day, "t0900").就労.size, 0);
   for (const [type, who] of [["就労", b], ["支援", a]] as const) {
-    later.areas[0].people = [who];
+    later.areas[0].people = [span(later, who)];
     later.areas[0].workType = type;
     assert.ok(workConflict(day, "t1000"));
     assert.throws(() => validateSlots(day, settings), /配置済み/);
@@ -121,11 +122,11 @@ test("重複を除いた20人は印刷可、21人は保存可で印刷NG", () =>
   const users = Array.from({length: 21}, (_, i) => person("p" + i, "例" + i, "user", i + 1));
   first.attendance = next.attendance = users;
   first.areas[0].workType = next.areas[0].workType = "就労";
-  first.areas[0].people = users.slice(0, 20);
-  next.areas[0].people = [users[0]];
+  first.areas[0].people = users.slice(0, 20).map((item) => span(first, item));
+  next.areas[0].people = [span(next, users[0])];
   const day = { t0900: first, t1000: next };
   assert.equal(printError(dailyWorkers(day)), "");
-  next.areas[0].people.push(users[20]);
+  next.areas[0].people.push(span(next, users[20]));
   assert.match(printError(dailyWorkers(validateSlots(day, settings))), /NG.*21人/);
 });
 
@@ -149,14 +150,14 @@ test("当日就労は時間帯をまたいで重複を除き、支援・空欄�
   const first = emptySlot(settings);
   const [work, support, other] = first.areas;
   work.workType = "就労";
-  work.people = [person("a", "例A")];
-  work.staff = [person("s", "職員", "staff")];
+  work.people = [span(first, person("a", "例A"))];
+  work.staff = [span(first, person("s", "職員", "staff"))];
   support.workType = "支援";
-  support.people = [person("b", "例B")];
+  support.people = [span(first, person("b", "例B"))];
   other.workType = "";
-  other.people = [person("c", "例C")];
+  other.people = [span(first, person("c", "例C"))];
   const second = emptySlot(settings, first);
-  second.areas[0].people = [person("a", "例A"), person("d", "例D")];
+  second.areas[0].people = [span(second, person("a", "例A")), span(second, person("d", "例D"))];
   assert.equal(dailyWorkers({ first, second }), 2);
 });
 
@@ -164,19 +165,23 @@ function person(id: string, name: string, kind: PersonRef["kind"] = "user", numb
   return { id, name, number, kind };
 }
 
+function span(slot: { quarterCount: number }, item: PersonRef) {
+  return timedPerson(item, slot.quarterCount);
+}
+
 test("empty slot copies attendance and area names, not placements", () => {
   const first = emptySlot(settings, null);
   first.attendance = [person("a", "山田 太郎", "user", 1)];
   first.staffOnDuty = [person("s", "青木 直樹", "staff", null)];
   first.areas[0].name = "ウィルビー";
-  first.areas[0].people = [person("a", "山田 太郎", "user", 1)];
-  first.seats["A:1"] = person("b", "佐藤 花子", "user", 2);
+  first.areas[0].people = [span(first, person("a", "山田 太郎", "user", 1))];
+  first.seats["A:1"] = [span(first, person("b", "佐藤 花子", "user", 2))];
   const next = emptySlot(settings, first);
   assert.equal(next.attendance.length, 1);
   assert.equal(next.staffOnDuty.length, 1);
   assert.equal(next.areas[0].name, "ウィルビー");
   assert.equal(next.areas[0].people.length, 0);
-  assert.equal(next.seats["A:1"], null);
+  assert.equal(next.seats["A:1"].length, 0);
   assert.equal(next.memo, "");
 });
 
@@ -185,10 +190,10 @@ test("drag onto an empty seat and back to the list", () => {
   const a = person("a", "山田 太郎", "user", 1);
   slot.attendance = [a];
   const seated = movePerson(slot, a, { type: "seat", key: "A:1" });
-  assert.equal(seated.seats["A:1"]?.id, "a");
+  assert.equal(seated.seats["A:1"][0]?.id, "a");
   assert.equal(unplacedAttendance(seated).length, 0);
   const back = movePerson(seated, a, { type: "pool" });
-  assert.equal(back.seats["A:1"], null);
+  assert.equal(back.seats["A:1"].length, 0);
   assert.equal(unplacedAttendance(back).map((item) => item.id).join(), "a");
 });
 
@@ -200,8 +205,8 @@ test("dragging between seats swaps people", () => {
   slot = movePerson(slot, a, { type: "seat", key: "A:1" });
   slot = movePerson(slot, b, { type: "seat", key: "A:6" });
   slot = movePerson(slot, a, { type: "seat", key: "A:6" });
-  assert.equal(slot.seats["A:6"]?.id, "a");
-  assert.equal(slot.seats["A:1"]?.id, "b");
+  assert.equal(slot.seats["A:6"][0]?.id, "a");
+  assert.equal(slot.seats["A:1"][0]?.id, "b");
 });
 
 test("dropping on an occupied seat from the list returns the occupant", () => {
@@ -211,7 +216,7 @@ test("dropping on an occupied seat from the list returns the occupant", () => {
   slot.attendance = [a, b];
   slot = movePerson(slot, a, { type: "seat", key: "B:7" });
   slot = movePerson(slot, b, { type: "seat", key: "B:7" });
-  assert.equal(slot.seats["B:7"]?.id, "b");
+  assert.equal(slot.seats["B:7"][0]?.id, "b");
   assert.deepEqual(unplacedAttendance(slot).map((item) => item.id), ["a"]);
 });
 
@@ -261,7 +266,7 @@ test("tanto drop appends a name without moving the person", () => {
   slot.attendance = [a];
   slot = movePerson(slot, a, { type: "seat", key: "A:1" });
   slot = movePerson(slot, a, { type: "tanto", areaId: "area-momo-work" });
-  assert.equal(slot.seats["A:1"]?.id, "a");
+  assert.equal(slot.seats["A:1"][0]?.id, "a");
   assert.equal(slot.areas.find((area) => area.id === "area-momo-work")?.tanto, "山田 太郎");
 });
 
@@ -272,7 +277,7 @@ test("removing someone from attendance clears their seat", () => {
   slot.attendance = [a, b];
   slot = movePerson(slot, a, { type: "seat", key: "C:9" });
   slot = setAttendance(slot, [b]);
-  assert.equal(slot.seats["C:9"], null);
+  assert.equal(slot.seats["C:9"].length, 0);
   assert.deepEqual(slot.attendance.map((item) => item.id), ["b"]);
 });
 
@@ -283,7 +288,7 @@ test("later slots default from the previous slot until they are saved", () => {
   stored.t0900.attendance = [person("a", "山田 太郎", "user", 1)];
   const slots = materializeSlots(stored, settings);
   assert.equal(slots.t1000.attendance[0]?.id, "a");
-  assert.equal(slots.t1000.seats["A:1"], null);
+  assert.equal(slots.t1000.seats["A:1"].length, 0);
   assert.equal(slots.t1530.attendance[0]?.id, "a");
 });
 
@@ -305,9 +310,9 @@ test("settings reject duplicated seat numbers", () => {
 test("slot payload is trimmed to the current tables", () => {
   const raw = emptySlot(settings, null);
   raw.attendance = [person("a", "山田 太郎", "user", 1)];
-  raw.seats["A:1"] = person("a", "山田 太郎", "user", 1);
-  raw.seats["Z:99"] = person("a", "山田 太郎", "user", 1);
+  raw.seats["A:1"] = [span(raw, person("a", "山田 太郎", "user", 1))];
+  (raw.seats as Record<string, unknown>)["Z:99"] = person("a", "山田 太郎", "user", 1);
   const cleaned = validateSlots({ t0900: raw }, settings);
-  assert.equal(cleaned.t0900.seats["A:1"]?.name, "山田 太郎");
+  assert.equal(cleaned.t0900.seats["A:1"][0]?.name, "山田 太郎");
   assert.equal("Z:99" in cleaned.t0900.seats, false);
 });
