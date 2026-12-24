@@ -1,5 +1,5 @@
 import { SPECIAL_AREAS } from "./special-areas";
-import type { AreaTemplate, NoteTemplate, Settings, SlotConfig, TableConfig } from "./types";
+import type { AreaTemplate, NoteTemplate, Settings, SlotConfig, TableConfig, WorkTemplate } from "./types";
 
 export const defaultSlots: SlotConfig[] = [
   { id: "t0900", label: "09:00-10:00" },
@@ -36,6 +36,13 @@ export const defaultAreas: AreaTemplate[] = [
   ...SPECIAL_AREAS,
 ];
 
+export const defaultWorks: WorkTemplate[] = [
+  { id: "work-pack", name: "箱詰め" },
+  { id: "work-inspect", name: "検品" },
+  { id: "work-enclose", name: "封入" },
+  { id: "work-assemble", name: "部品組立" },
+];
+
 export const defaultNotes: NoteTemplate[] = [
   { id: "note-support", label: "支援担当" },
   { id: "note-transport", label: "送迎" },
@@ -50,6 +57,7 @@ export function defaultSettings(): Settings {
     slots: defaultSlots.map((s) => ({ ...s })),
     tables: defaultTables.map((t) => ({ ...t, seats: [...t.seats] })),
     areas: defaultAreas.map((a) => ({ ...a })),
+    works: defaultWorks.map((w) => ({ ...w })),
     notes: defaultNotes.map((n) => ({ ...n })),
     demo: true,
   };

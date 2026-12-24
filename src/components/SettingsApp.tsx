@@ -8,6 +8,7 @@ import { defaultSettings } from "@/lib/defaults";
 import { isSpecialAreaId, SPECIAL_AREAS } from "@/lib/special-areas";
 import { newId } from "@/lib/people";
 import type { Settings, TableConfig, TableZone } from "@/lib/types";
+import { workMark } from "@/lib/seat-work";
 
 type TableDraft = Omit<TableConfig, "seats"> & { seatText: string };
 
@@ -99,7 +100,7 @@ export function SettingsApp() {
     <div className="page settings-page">
       <h1>設定</h1>
       <p className="lead">
-        {locationName}の時間帯、卓と座席、作業場所の初期名、メモ欄を変えられます。卓の追加や座席番号の変更は、この拠点のレイアウトだけに残ります。すでに記録した日の配置は、その日の画面に残ります。
+        {locationName}の時間帯、卓と座席、座席の作業名、作業場所の初期名、メモ欄を変えられます。卓の追加や座席番号の変更は、この拠点のレイアウトだけに残ります。すでに記録した日の配置は、その日の画面に残ります。
       </p>
       {message && <p className="notice">{message}</p>}
       <AccountPanel />
@@ -224,6 +225,47 @@ export function SettingsApp() {
           }
         >
           卓を追加
+        </button>
+      </section>
+
+      <section className="panel">
+        <h2>座席の作業</h2>
+        <p className="muted">施設内の座席に割り当てる作業です。施設外の作業場所とは別に保存します。同じ作業はいつも同じ記号と色になります。</p>
+        {(settings.works ?? []).map((work, index) => (
+          <div key={work.id} className="edit-line">
+            <span className="work-tag" aria-hidden="true">
+              {workMark(settings.works ?? [], work.id)?.symbol}
+            </span>
+            <input
+              value={work.name}
+              maxLength={40}
+              aria-label="座席の作業"
+              onChange={(event) => {
+                const works = settings.works.map((item) => (item.id === work.id ? { ...item, name: event.target.value } : item));
+                setSettings({ ...settings, works });
+              }}
+            />
+            <button type="button" className="btn small" onClick={() => setSettings({ ...settings, works: move(settings.works, index, -1) })}>
+              上へ
+            </button>
+            <button type="button" className="btn small" onClick={() => setSettings({ ...settings, works: move(settings.works, index, 1) })}>
+              下へ
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => setSettings({ ...settings, works: settings.works.filter((item) => item.id !== work.id) })}
+            >
+              削除
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="btn"
+          onClick={() => setSettings({ ...settings, works: [...(settings.works ?? []), { id: newId("work"), name: "新しい作業" }] })}
+        >
+          作業を追加
         </button>
       </section>
 

@@ -2,6 +2,8 @@ import { defaultSettings } from "./defaults";
 import { quarterCountFor, spanConflict } from "./quarter";
 import { ensureSettingsAreas, ensureSpecialAreas, isSpecialAreaId, specialAreaName } from "./special-areas";
 import { dutyConflict, readDuties } from "./duties";
+import { defaultWorks } from "./defaults";
+import { readSeatWorks } from "./seat-work";
 import { alignSlot, areaLabel, seatCaption, workConflict } from "./slot-ops";
 import { normalizeTemporaryIds } from "./temporary";
 import type {
@@ -14,6 +16,7 @@ import type {
   TableConfig,
   TableZone,
   TimedPerson,
+  WorkTemplate,
 } from "./types";
 
 export class ValidationError extends Error {
@@ -146,8 +149,14 @@ export function validateSettings(value: unknown): Settings {
   }
 
   const areas = ensureSettingsAreas(namedList<AreaTemplate>(row.areas, "作業場所", 40, (id, name) => ({ id, name })));
+  const works = readWorks(row.works);
   const notes = namedList<NoteTemplate>(row.notes, "メモ欄", 20, (id, name) => ({ id, label: name }), "label");
-  return { facilityName, slots, tables, areas, notes, demo: false };
+  return { facilityName, slots, tables, areas, works, notes, demo: false };
+}
+
+function readWorks(value: unknown): WorkTemplate[] {
+  if (value == null) return defaultWorks.map((work) => ({ ...work }));
+  return namedList<WorkTemplate>(value, "座席の作業", 20, (id, name) => ({ id, name }));
 }
 
 function namedList<T>(
@@ -258,8 +267,27 @@ function validateSlot(value: unknown, settings: Settings, slotId: string): SlotS
       seats[key] = timedList(rawSeats[key] ?? [], key, 16, count);
     }
   }
+  const seatWorks = readSeatWorks(
+    {
+      seatWorks: row.seatWorks as SlotState["seatWorks"],
+      tableWorks: (row.tableWorks ?? row.tableWork) as SlotState["tableWorks"],
+    },
+    settings,
+  );
   const slot = alignSlot(
-    { attendance, seats, areas: ensureSpecialAreas(areas), consultation, absent, staffOnDuty, duties, notes, memo, timed: row.timed as SlotState["timed"] },
+    {
+      attendance,
+      seats,
+      seatWorks,
+      areas: ensureSpecialAreas(areas),
+      consultation,
+      absent,
+      staffOnDuty,
+      duties,
+      notes,
+      memo,
+      timed: row.timed as SlotState["timed"],
+    },
     settings,
     count,
   );
