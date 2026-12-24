@@ -8,7 +8,7 @@ import { formatJaDate, isIsoDate, todayTokyo, weekdayMon1 } from "@/lib/dates";
 import { personLabel } from "@/lib/people";
 import { areaLabel, dailyWorkers, printError, slotsForDay } from "@/lib/slot-ops";
 import { DUTY_ROLES, emptyDuties } from "@/lib/duties";
-import { displayNoteLabel } from "@/lib/note-text";
+import { displayNoteLabel, hydrateSlotsNotes, noteDisplayText, noteHasContent } from "@/lib/note-text";
 import { regularAreas, specialAreasOf } from "@/lib/special-areas";
 import { applyTemporaryToSlots, scheduledUserIds, temporaryPeople } from "@/lib/temporary";
 import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
@@ -47,7 +47,15 @@ export function PrintApp() {
         setSettings(settingsRes.settings);
         const weekday = weekdayMon1(date);
         const next = slotsForDay(dayRes.slots, settingsRes.settings, scheduleRes.schedule, people, weekday);
-        setSlots(applyTemporaryToSlots(next, temporaryPeople(dayRes.temporary ?? [], people, scheduledUserIds(scheduleRes.schedule, weekday))));
+        const staffPeople = rosterRes.people
+          .filter((person) => person.kind === "staff")
+          .map((person) => ({ id: person.id, name: person.name, number: person.number, kind: person.kind }));
+        setSlots(
+          applyTemporaryToSlots(
+            hydrateSlotsNotes(next, staffPeople),
+            temporaryPeople(dayRes.temporary ?? [], people, scheduledUserIds(scheduleRes.schedule, weekday)),
+          ),
+        );
         setSample(dayRes.sample);
         setStatus("ready");
       })
@@ -94,7 +102,7 @@ export function PrintApp() {
           {pageSlots.map((item) => {
             const slot = slots[item.id];
             if (!slot) return null;
-            const notes = slot.notes.filter((note) => note.value.trim());
+            const notes = slot.notes.filter((note) => noteHasContent(note));
             return (
               <section key={item.id} className="print-slot">
                 <div className="print-slot-head">
@@ -111,7 +119,7 @@ export function PrintApp() {
                     })}
                     {notes.map((note) => (
                       <span key={note.id}>
-                        {displayNoteLabel(note.label)}: {note.value}
+                        {displayNoteLabel(note.label)}: {noteDisplayText(note)}
                       </span>
                     ))}
                   </span>

@@ -244,12 +244,14 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .slot-duty-people { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .slot-duty-person { display: inline-flex; align-items: center; border: 1px solid var(--line); padding: 0 2px 0 8px; background: var(--staff); }
 .duty-add { border-style: dashed; }
-.memo-row { display: grid; grid-template-columns: 5.6rem minmax(0, 1fr) 32px 32px; gap: 4px; align-items: center; position: relative; }
+.memo-row { border: 1px solid var(--line); padding: 8px; display: grid; gap: 6px; background: #fffdf8; }
+.memo-row-head { display: grid; grid-template-columns: minmax(0, 1fr) 32px; gap: 4px; align-items: center; }
 .memo-row .note-label { min-height: 36px; font-weight: 700; background: #efe6d4; }
 .memo-row input { min-width: 0; min-height: 36px; }
+.memo-legacy { margin: 0; display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 0.9rem; }
+.memo-legacy span { min-width: 0; }
 .staff-pick { display: grid; gap: 2px; max-height: 160px; overflow: auto; border: 1px solid var(--line); background: white; padding: 4px; }
 .staff-pick button { text-align: left; min-height: 32px; border: 0; background: transparent; }
-.memo-pick { grid-column: 1 / -1; }
 .print-duties { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
 .duty-line span {
   display: inline-block;

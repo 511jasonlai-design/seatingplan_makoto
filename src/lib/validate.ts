@@ -3,6 +3,7 @@ import { quarterCountFor, spanConflict } from "./quarter";
 import { ensureSettingsAreas, ensureSpecialAreas, isSpecialAreaId, specialAreaName } from "./special-areas";
 import { dutyConflict, readDuties } from "./duties";
 import { defaultWorks } from "./defaults";
+import { migrateNote, readNoteStaff } from "./note-text";
 import { readSeatWorks } from "./seat-work";
 import { alignSlot, areaLabel, seatCaption, workConflict } from "./slot-ops";
 import { normalizeTemporaryIds } from "./temporary";
@@ -183,7 +184,12 @@ function namedList<T>(
   return items;
 }
 
-export function validateSlots(value: unknown, settings: Settings, previous?: Record<string, SlotState>): Record<string, SlotState> {
+export function validateSlots(
+  value: unknown,
+  settings: Settings,
+  previous?: Record<string, SlotState>,
+  staff: PersonRef[] = [],
+): Record<string, SlotState> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new ValidationError("配置データの形式が正しくありません");
   }
@@ -193,14 +199,14 @@ export function validateSlots(value: unknown, settings: Settings, previous?: Rec
   const slots: Record<string, SlotState> = {};
   for (const key of keys) {
     if (!ID_RE.test(key)) throw new ValidationError("時間帯の形式が正しくありません");
-    slots[key] = validateSlot(source[key], settings, key);
+    slots[key] = validateSlot(source[key], settings, key, staff);
   }
   const conflict = workConflict(slots, undefined, previous);
   if (conflict) throw new ValidationError(conflict);
   return slots;
 }
 
-function validateSlot(value: unknown, settings: Settings, slotId: string): SlotState {
+function validateSlot(value: unknown, settings: Settings, slotId: string, staff: PersonRef[]): SlotState {
   if (!value || typeof value !== "object") throw new ValidationError("時間の配置が正しくありません");
   const row = value as Record<string, unknown>;
   const count = quarterCountFor(settings.slots.find((item) => item.id === slotId)?.label ?? "");
@@ -257,7 +263,21 @@ function validateSlot(value: unknown, settings: Settings, slotId: string): SlotS
     if (!id || !label) throw new ValidationError("メモ欄の名前を入力してください");
     if (noteIds.has(id)) throw new ValidationError("メモ欄が重複しています");
     noteIds.add(id);
-    return { id, label, value: cleanText(note.value ?? "", 200).trim() };
+    if (note.staff != null) {
+      if (!Array.isArray(note.staff) || note.staff.length > 40) throw new ValidationError("メモの職員が多すぎます");
+      for (const person of note.staff) {
+        if (!person || typeof person !== "object" || (person as { kind?: unknown }).kind !== "staff") {
+          throw new ValidationError("メモには職員だけを選べます");
+        }
+      }
+    }
+    const cleaned = {
+      id,
+      label,
+      value: cleanText(note.value ?? "", 200).trim(),
+      ...(note.staff == null ? {} : { staff: readNoteStaff(note.staff) }),
+    };
+    return staff.length ? migrateNote(cleaned, staff) : cleaned;
   });
   const seats: SlotState["seats"] = {};
   const rawSeats = row.seats && typeof row.seats === "object" ? (row.seats as Record<string, unknown>) : {};

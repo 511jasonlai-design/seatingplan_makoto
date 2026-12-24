@@ -321,8 +321,11 @@ export async function saveDay(
   const data = asRecord(existing[0]?.data);
   const sample = data.sample === true;
   const previous = existing.length ? materializeSlots(readDaySlots(data, asNumber(existing[0].version)), settings) : undefined;
-  const slots = validateSlots(slotsInput, settings, previous);
   const roster = await listPeople(space, location);
+  const staff = roster
+    .filter((person) => person.kind === "staff")
+    .map((person) => ({ id: person.id, name: person.name, number: person.number, kind: "staff" as const }));
+  const slots = validateSlots(slotsInput, settings, previous, staff);
   const allowed = new Set(roster.filter((person) => person.kind === "user" && person.active).map((person) => person.id));
   const temporary = validateTemporary(temporaryInput === undefined ? data.temporary ?? [] : temporaryInput, allowed);
   const payload = JSON.stringify({ sample, slots, temporary });

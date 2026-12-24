@@ -1,6 +1,7 @@
 import { coverage, firstSharedGap, isFullSpan, quarterCountFor, spanConflict, spanLabel, type SpanBooking } from "./quarter";
 import { readSeatWorks } from "./seat-work";
 import { dutyBlockMessage, emptyDuties, readDuties } from "./duties";
+import { noteHasContent } from "./note-text";
 import { ensureSlotSpecialAreas, ensureSpecialAreas, isMonitoringAreaId, isSpecialAreaId, MONITORING_AREA_ID } from "./special-areas";
 import type {
   PersonRef,
@@ -605,7 +606,7 @@ export function emptySlot(settings: Settings, previous?: SlotState | null, quart
     : settings.areas.map((area) => ({ id: area.id, name: area.name, tanto: "", people: [], staff: [] }));
   const noteSource = previous?.notes?.length
     ? previous.notes
-    : settings.notes.map((note) => ({ id: note.id, label: note.label, value: "" }));
+    : settings.notes.map((note) => ({ id: note.id, label: note.label, value: "", staff: [] }));
   return ensureSlotSpecialAreas({
     attendance: previous ? clone(previous.attendance) : [],
     seats,
@@ -620,7 +621,7 @@ export function emptySlot(settings: Settings, previous?: SlotState | null, quart
     absent: [],
     staffOnDuty: previous ? clone(previous.staffOnDuty) : [],
     duties: emptyDuties(),
-    notes: noteSource.map((note) => ({ id: note.id, label: note.label, value: "" })),
+    notes: noteSource.map((note) => ({ id: note.id, label: note.label, value: "", staff: [] })),
     memo: "",
     quarterCount,
     seatWorks: {},
@@ -803,7 +804,7 @@ export function slotHasPlacements(slot: SlotState): boolean {
   if (slot.consultation.length > 0 || slot.absent.length > 0) return true;
   if (Object.values(slot.seats).some((people) => people.length > 0)) return true;
   if (slot.areas.some((area) => area.people.length > 0 || area.staff.length > 0 || area.tanto.trim())) return true;
-  if (slot.notes.some((note) => note.value.trim())) return true;
+  if (slot.notes.some((note) => noteHasContent(note))) return true;
   return false;
 }
 
