@@ -1,3 +1,7 @@
+export function displayNoteLabel(label: string): string {
+  return label === "送迎" ? "送迎メモ" : label;
+}
+
 export function appendNoteName(value: string, name: string): string {
   const current = value.trim();
   const next = name.trim();

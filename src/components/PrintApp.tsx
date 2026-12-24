@@ -8,6 +8,7 @@ import { formatJaDate, isIsoDate, todayTokyo, weekdayMon1 } from "@/lib/dates";
 import { personLabel } from "@/lib/people";
 import { areaLabel, dailyWorkers, printError, slotsForDay } from "@/lib/slot-ops";
 import { DUTY_ROLES, emptyDuties } from "@/lib/duties";
+import { displayNoteLabel } from "@/lib/note-text";
 import { regularAreas, specialAreasOf } from "@/lib/special-areas";
 import { applyTemporaryToSlots, scheduledUserIds, temporaryPeople } from "@/lib/temporary";
 import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
@@ -109,7 +110,7 @@ export function PrintApp() {
                     })}
                     {notes.map((note) => (
                       <span key={note.id}>
-                        {note.label}: {note.value}
+                        {displayNoteLabel(note.label)}: {note.value}
                       </span>
                     ))}
                   </span>
