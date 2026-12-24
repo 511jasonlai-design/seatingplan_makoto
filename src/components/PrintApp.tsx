@@ -98,11 +98,6 @@ export function PrintApp() {
                 <div className="print-slot-head">
                   <strong>{item.label}</strong>
                   <span>職員: {slot.staffOnDuty.map((person) => person.name).join("、") || "—"}</span>
-                  {notes.map((note) => (
-                    <span key={note.id}>
-                      {note.label}: {note.value}
-                    </span>
-                  ))}
                   <span className="print-duties">
                     {DUTY_ROLES.map((role) => {
                       const people = (slot.duties ?? emptyDuties())[role.id];
@@ -112,6 +107,11 @@ export function PrintApp() {
                         </span>
                       );
                     })}
+                    {notes.map((note) => (
+                      <span key={note.id}>
+                        {note.label}: {note.value}
+                      </span>
+                    ))}
                   </span>
                 </div>
                 <FloorPlan tables={settings.tables} seats={slot.seats} times={slotTimes(item.label)} mode="print" />

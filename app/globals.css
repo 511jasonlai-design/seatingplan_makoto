@@ -231,7 +231,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .slot-duties {
   display: grid;
   gap: 6px;
-  min-width: min(100%, 280px);
+  min-width: min(100%, 360px);
   padding: 8px 10px;
   background: var(--card);
   border: 1px solid var(--line);
@@ -240,6 +240,10 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .slot-duty select { min-height: 36px; }
 .slot-duty-people { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; }
 .slot-duty-person { display: inline-flex; align-items: center; border: 1px solid var(--line); padding: 0 2px 0 8px; background: var(--staff); }
+.slot-note { grid-template-columns: 5.5rem 1fr 36px; }
+.slot-note .note-label { min-height: 36px; font-weight: 700; background: #efe6d4; }
+.slot-note input[aria-label]:not(.note-label) { grid-column: 1 / span 2; min-height: 36px; }
+.slot-note .icon-btn { grid-column: 3; grid-row: 1 / span 2; }
 .print-duties { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
 .duty-line span {
   display: inline-block;
