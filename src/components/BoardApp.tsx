@@ -114,7 +114,7 @@ export function BoardApp() {
   const [selectedSeats, setSelectedSeats] = useState<number[]>([]);
   const [workChoice, setWorkChoice] = useState("");
   const [seatPickerOpen, setSeatPickerOpen] = useState(false);
-  const [seatPickMode, setSeatPickMode] = useState(false);
+  const [seatAssignMode, setSeatAssignMode] = useState(false);
   const [workDisplay, setWorkDisplay] = useState<"bands" | "compact">("bands");
   const [workUndoCount, setWorkUndoCount] = useState(0);
 
@@ -474,6 +474,8 @@ export function BoardApp() {
   function chooseSlot(id: string) {
     setEdit(null);
     setSelectedSeats([]);
+    setSeatPickerOpen(false);
+    setSeatAssignMode(false);
     setSlotId(id);
     const query = new URLSearchParams(window.location.search);
     query.set("date", date);
@@ -768,7 +770,7 @@ export function BoardApp() {
           <li>まだ保存していない時間の出勤は、その曜日のスケジュールが初期値です。職員の当番は前の時間から写ります。座席ごと写すには「前の時間をコピー」です。</li>
           <li>右上の受入・サポート・送迎は職員だけを選べます。ここに入った職員は、その時間にほかの席・作業・担当へ置けません。外すとまた配置できます。</li>
           <li>右上は左が職員の担当、右がメモです。担当は「＋ 職員」から選びます。メモは手で直せます。小さな＋から職員名を文へ足せます。既定の送迎メモの保存名は送迎のままです。＋ メモ欄を追加すると、欄を増やせます。</li>
-          <li>座席の作業は、座席番号を選んで作業を指定し「座席表に反映」します。作業は席に付き、利用者を別の席へ移しても残ります。「座席表から選ぶ」を押すと、席を押して選択できます。配置のドラッグとは別の操作です。</li>
+          <li>座席の作業は「割り当てる」から始めます。席を押すか座席番号を選び、作業を指定して「座席表に反映」します。作業は席に付き、利用者を別の席へ移しても残ります。「終了」すると、いつもの配置に戻ります。</li>
         </ul>
       </details>
 
@@ -779,13 +781,17 @@ export function BoardApp() {
         selected={selectedSeats}
         workChoice={workChoice}
         pickerOpen={seatPickerOpen}
-        pickMode={seatPickMode}
+        assignMode={seatAssignMode}
         displayMode={workDisplay}
         canUndoWork={workUndoCount > 0}
         onSelected={setSelectedSeats}
         onWorkChoice={setWorkChoice}
         onPickerOpen={setSeatPickerOpen}
-        onPickMode={setSeatPickMode}
+        onAssignMode={(on) => {
+          setSeatAssignMode(on);
+          setSeatPickerOpen(false);
+          if (!on) setSelectedSeats([]);
+        }}
         onDisplayMode={(mode) => {
           setWorkDisplay(mode);
           try {
@@ -875,7 +881,7 @@ export function BoardApp() {
               works={settings.works}
               seatWorks={slot.seatWorks ?? {}}
               displayMode={workDisplay}
-              pickMode={seatPickMode}
+              pickMode={seatAssignMode}
               pickedSeats={selectedSeats}
               onSeatPick={(seat) =>
                 setSelectedSeats((current) => (current.includes(seat) ? current.filter((item) => item !== seat) : [...current, seat].sort((a, b) => a - b)))
