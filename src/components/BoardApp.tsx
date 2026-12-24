@@ -8,6 +8,7 @@ import { addIsoDays, formatJaDate, formatJaTime, isIsoDate, todayTokyo, weekdayL
 import { newId, personLabel } from "@/lib/people";
 import { isFullSpan, slotTimes, spanLabel } from "@/lib/quarter";
 import { DUTY_ROLES, dutyLabel, dutyRoleOf, emptyDuties } from "@/lib/duties";
+import { assignSeatWorks, workIdFromChoice, type SeatWorkMap } from "@/lib/seat-work";
 import { appendNoteName, displayNoteLabel } from "@/lib/note-text";
 import { isSpecialAreaId, regularAreas, specialAreasOf } from "@/lib/special-areas";
 import {
@@ -66,6 +67,7 @@ import { useLocation } from "./LocationProvider";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FloorPlan } from "./FloorPlan";
 import { PeoplePicker } from "./PeoplePicker";
+import { SeatWorkPanel } from "./SeatWorkPanel";
 import { SpanEditor } from "./SpanEditor";
 import { usePointerAssign } from "./usePointerAssign";
 
@@ -109,6 +111,12 @@ export function BoardApp() {
   const [undoCount, setUndoCount] = useState(0);
   const [schedule, setSchedule] = useState<ScheduleData>({ days: { "1": {}, "2": {}, "3": {}, "4": {}, "5": {} } });
   const [edit, setEdit] = useState<SpanEdit | null>(null);
+  const [selectedSeats, setSelectedSeats] = useState<number[]>([]);
+  const [workChoice, setWorkChoice] = useState("");
+  const [seatPickerOpen, setSeatPickerOpen] = useState(false);
+  const [seatAssignMode, setSeatAssignMode] = useState(false);
+  const [workDisplay, setWorkDisplay] = useState<"bands" | "compact">("bands");
+  const [workUndoCount, setWorkUndoCount] = useState(0);
 
   const slotsRef = useRef(slots);
   slotsRef.current = slots;
@@ -133,6 +141,7 @@ export function BoardApp() {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushing = useRef(false);
   const undoRef = useRef<{ slots: Record<string, SlotState>; temporary: string[] }[]>([]);
+  const workUndoRef = useRef<{ slotId: string; seatWorks: SeatWorkMap }[]>([]);
   const temporaryRef = useRef(temporaryIds);
   temporaryRef.current = temporaryIds;
 
@@ -257,6 +266,9 @@ export function BoardApp() {
         });
         undoRef.current = [];
         setUndoCount(0);
+        workUndoRef.current = [];
+        setWorkUndoCount(0);
+        setSelectedSeats([]);
         setSaveState("idle");
         setStatus("ready");
       } catch (error) {
@@ -269,6 +281,15 @@ export function BoardApp() {
       cancel = true;
     };
   }, [date, tick, locationId, ready]);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("seatWorkDisplay");
+      if (stored === "compact" || stored === "bands") setWorkDisplay(stored);
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
     if (!notice) return;
@@ -452,6 +473,9 @@ export function BoardApp() {
 
   function chooseSlot(id: string) {
     setEdit(null);
+    setSelectedSeats([]);
+    setSeatPickerOpen(false);
+    setSeatAssignMode(false);
     setSlotId(id);
     const query = new URLSearchParams(window.location.search);
     query.set("date", date);
@@ -534,6 +558,8 @@ export function BoardApp() {
     conflictRef.current = false;
     undoRef.current = [];
     setUndoCount(0);
+    workUndoRef.current = [];
+    setWorkUndoCount(0);
     setSaveState("saved");
     setSavedAt(formatJaTime());
     setNotice("最新の内容を読み込みました");
@@ -744,8 +770,59 @@ export function BoardApp() {
           <li>まだ保存していない時間の出勤は、その曜日のスケジュールが初期値です。職員の当番は前の時間から写ります。座席ごと写すには「前の時間をコピー」です。</li>
           <li>右上の受入・サポート・送迎は職員だけを選べます。ここに入った職員は、その時間にほかの席・作業・担当へ置けません。外すとまた配置できます。</li>
           <li>右上は左が職員の担当、右がメモです。担当は「＋ 職員」から選びます。メモは手で直せます。小さな＋から職員名を文へ足せます。既定の送迎メモの保存名は送迎のままです。＋ メモ欄を追加すると、欄を増やせます。</li>
+          <li>座席の作業は「割り当てる」から始めます。席を押すか座席番号を選び、作業を指定して「座席表に反映」します。作業は席に付き、利用者を別の席へ移しても残ります。「終了」すると、いつもの配置に戻ります。</li>
         </ul>
       </details>
+
+      <SeatWorkPanel
+        tables={settings.tables}
+        works={settings.works}
+        seatWorks={slot.seatWorks ?? {}}
+        selected={selectedSeats}
+        workChoice={workChoice}
+        pickerOpen={seatPickerOpen}
+        assignMode={seatAssignMode}
+        displayMode={workDisplay}
+        canUndoWork={workUndoCount > 0}
+        onSelected={setSelectedSeats}
+        onWorkChoice={setWorkChoice}
+        onPickerOpen={setSeatPickerOpen}
+        onAssignMode={(on) => {
+          setSeatAssignMode(on);
+          setSeatPickerOpen(false);
+          if (!on) setSelectedSeats([]);
+        }}
+        onDisplayMode={(mode) => {
+          setWorkDisplay(mode);
+          try {
+            localStorage.setItem("seatWorkDisplay", mode);
+          } catch {
+            /* ignore */
+          }
+        }}
+        onApply={() => {
+          const id = slotIdRef.current;
+          const current = id ? slotsRef.current[id] : undefined;
+          if (!id || !current || selectedSeats.length === 0 || !workChoice) return;
+          workUndoRef.current.push({ slotId: id, seatWorks: { ...(current.seatWorks ?? {}) } });
+          if (workUndoRef.current.length > 30) workUndoRef.current.shift();
+          setWorkUndoCount(workUndoRef.current.length);
+          replaceSlot(
+            { ...current, seatWorks: assignSeatWorks(current.seatWorks, selectedSeats, workIdFromChoice(workChoice)) },
+            true,
+          );
+          setSelectedSeats([]);
+        }}
+        onUndoWork={() => {
+          const prev = workUndoRef.current[workUndoRef.current.length - 1];
+          const id = slotIdRef.current;
+          const current = id ? slotsRef.current[id] : undefined;
+          if (!prev || !id || !current || prev.slotId !== id) return;
+          workUndoRef.current.pop();
+          setWorkUndoCount(workUndoRef.current.length);
+          replaceSlot({ ...current, seatWorks: { ...prev.seatWorks } }, true);
+        }}
+      />
 
       <div className="workspace">
         <div className="main-col">
@@ -801,6 +878,14 @@ export function BoardApp() {
               times={times}
               overId={overId}
               selectedId={selected?.id ?? null}
+              works={settings.works}
+              seatWorks={slot.seatWorks ?? {}}
+              displayMode={workDisplay}
+              pickMode={seatAssignMode}
+              pickedSeats={selectedSeats}
+              onSeatPick={(seat) =>
+                setSelectedSeats((current) => (current.includes(seat) ? current.filter((item) => item !== seat) : [...current, seat].sort((a, b) => a - b)))
+              }
               onPointerDown={bind}
             />
           </div>

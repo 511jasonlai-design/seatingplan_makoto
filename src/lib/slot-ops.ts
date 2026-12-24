@@ -1,4 +1,5 @@
 import { coverage, firstSharedGap, isFullSpan, quarterCountFor, spanConflict, spanLabel, type SpanBooking } from "./quarter";
+import { readSeatWorks } from "./seat-work";
 import { dutyBlockMessage, emptyDuties, readDuties } from "./duties";
 import { ensureSlotSpecialAreas, ensureSpecialAreas, isMonitoringAreaId, isSpecialAreaId, MONITORING_AREA_ID } from "./special-areas";
 import type {
@@ -622,6 +623,7 @@ export function emptySlot(settings: Settings, previous?: SlotState | null, quart
     notes: noteSource.map((note) => ({ id: note.id, label: note.label, value: "" })),
     memo: "",
     quarterCount,
+    seatWorks: {},
   });
 }
 
@@ -657,6 +659,7 @@ export function alignSlot(raw: Partial<SlotState> | null | undefined, settings: 
     }
   }
   base.seats = seats;
+  base.seatWorks = readSeatWorks(raw, settings);
   base.quarterCount = quarterCount;
   applyLegacyTimed(base, raw);
   return base;

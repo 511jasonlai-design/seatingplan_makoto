@@ -37,6 +37,11 @@ export type AreaTemplate = {
   name: string;
 };
 
+export type WorkTemplate = {
+  id: string;
+  name: string;
+};
+
 export type NoteTemplate = {
   id: string;
   label: string;
@@ -47,6 +52,7 @@ export type Settings = {
   slots: SlotConfig[];
   tables: TableConfig[];
   areas: AreaTemplate[];
+  works: WorkTemplate[];
   notes: NoteTemplate[];
   demo: boolean;
 };
@@ -86,6 +92,10 @@ export type SlotState = {
   timed?: SeatTime[];
   attendance: PersonRef[];
   seats: Record<string, TimedPerson[]>;
+  // Seat-number work ids. Empty or missing means 未設定. Tied to the seat, not the person.
+  seatWorks?: Record<string, string>;
+  // Legacy table-level work, carried onto seats when seatWorks is absent.
+  tableWorks?: Record<string, string>;
   areas: WorkArea[];
   consultation: TimedPerson[];
   absent: PersonRef[];

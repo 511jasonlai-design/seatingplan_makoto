@@ -14,6 +14,7 @@ import { applyTemporaryToSlots, scheduledUserIds, temporaryPeople } from "@/lib/
 import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
 import { printSlotPages } from "@/lib/drop-target";
 import { slotTimes } from "@/lib/quarter";
+import { summarizeSeatWorks, workMark } from "@/lib/seat-work";
 import { FloorPlan } from "./FloorPlan";
 import { useLocation } from "./LocationProvider";
 
@@ -115,7 +116,15 @@ export function PrintApp() {
                     ))}
                   </span>
                 </div>
-                <FloorPlan tables={settings.tables} seats={slot.seats} times={slotTimes(item.label)} mode="print" />
+                <FloorPlan
+                  tables={settings.tables}
+                  seats={slot.seats}
+                  times={slotTimes(item.label)}
+                  mode="print"
+                  works={settings.works}
+                  seatWorks={slot.seatWorks ?? {}}
+                />
+                <PrintSeatWorks settings={settings} slot={slot} />
                 <div className="print-areas">
                   {regularAreas(slot.areas).map((area) => (
                     <div key={area.id} className="print-area">
@@ -158,6 +167,29 @@ export function PrintApp() {
           })}
         </article>
       ))}
+    </div>
+  );
+}
+
+function PrintSeatWorks({ settings, slot }: { settings: Settings; slot: SlotState }) {
+  const summary = summarizeSeatWorks(settings.tables, slot.seatWorks, settings.works ?? []);
+  if (summary.assigned === 0) return null;
+  return (
+    <div className="print-seat-works">
+      <b>座席の作業</b>
+      {summary.rows.map((row) => {
+        const mark = workMark(settings.works ?? [], row.workId);
+        return (
+          <span key={row.workId}>
+            {mark?.symbol} {row.name} {row.label} {row.count}席
+          </span>
+        );
+      })}
+      {summary.unset.count > 0 && (
+        <span>
+          — 未設定 {summary.unset.label} {summary.unset.count}席
+        </span>
+      )}
     </div>
   );
 }
