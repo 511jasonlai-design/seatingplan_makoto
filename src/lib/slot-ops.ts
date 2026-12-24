@@ -1,4 +1,5 @@
 import { coverage, firstSharedGap, isFullSpan, quarterCountFor, spanConflict, spanLabel, type SpanBooking } from "./quarter";
+import { dutyBlockMessage, emptyDuties, readDuties } from "./duties";
 import { ensureSlotSpecialAreas, ensureSpecialAreas, isMonitoringAreaId, isSpecialAreaId, MONITORING_AREA_ID } from "./special-areas";
 import type {
   PersonRef,
@@ -237,6 +238,7 @@ function parkOccupant(slot: SlotState, occupant: PersonRef, from: Placement | nu
 export function movePerson(slot: SlotState, person: PersonRef, to: Placement): SlotState {
   if (to.type === "duty" && person.kind !== "staff") return slot;
   if (to.type === "absent" && person.kind === "staff") return slot;
+  if (person.kind === "staff" && to.type !== "pool" && to.type !== "duty" && dutyBlockMessage(slot, person)) return slot;
 
   let target = to;
   if (target.type === "area-staff" && person.kind !== "staff") {
@@ -420,8 +422,16 @@ export function assignPerson(
 ): { slot: SlotState; error: string } {
   if (to.type === "duty" && person.kind !== "staff") return { slot, error: "" };
   if (to.type === "absent" && person.kind === "staff") return { slot, error: "" };
+  if (person.kind === "staff" && to.type !== "pool" && to.type !== "duty") {
+    const blocked = dutyBlockMessage(slot, person);
+    if (blocked) return { slot, error: blocked };
+  }
   if (to.type === "pool" || to.type === "duty" || to.type === "absent" || to.type === "tanto") {
-    return { slot: movePerson(slot, person, to), error: "" };
+    const next = movePerson(slot, person, to);
+    if (to.type === "tanto" && next === slot && dutyBlockMessage(slot, person)) {
+      return { slot, error: dutyBlockMessage(slot, person) };
+    }
+    return { slot: next, error: "" };
   }
   const place = asTarget(to, person);
   if (!place) return { slot, error: "" };
@@ -502,6 +512,8 @@ export function applySpanEdit(
     if (list) list.push({ ...asPerson(edit.person), start: piece.start, end: piece.end });
   }
   ensureActive(next, edit.person);
+  const blocked = edit.person.kind === "staff" ? dutyBlockMessage(next, edit.person) : "";
+  if (blocked) return { slot, error: blocked };
   const error = spanConflict(bookingsOf(next, tables), next.quarterCount);
   return error ? { slot, error } : { slot: next, error: "" };
 }
@@ -606,6 +618,7 @@ export function emptySlot(settings: Settings, previous?: SlotState | null, quart
     consultation: [],
     absent: [],
     staffOnDuty: previous ? clone(previous.staffOnDuty) : [],
+    duties: emptyDuties(),
     notes: noteSource.map((note) => ({ id: note.id, label: note.label, value: "" })),
     memo: "",
     quarterCount,
@@ -618,6 +631,7 @@ export function alignSlot(raw: Partial<SlotState> | null | undefined, settings: 
   if (Array.isArray(raw.attendance)) base.attendance = raw.attendance;
   if (Array.isArray(raw.absent)) base.absent = raw.absent;
   if (Array.isArray(raw.staffOnDuty)) base.staffOnDuty = raw.staffOnDuty;
+  base.duties = readDuties(raw.duties);
   if (typeof raw.memo === "string") base.memo = raw.memo;
   if (Array.isArray(raw.notes)) base.notes = raw.notes;
   base.consultation = readTimed(raw.consultation, quarterCount);
@@ -723,7 +737,48 @@ export function setStaffOnDuty(slot: SlotState, people: PersonRef[]): SlotState 
     area.people = refreshTimed(area.people, byId, "staff");
   }
   next.consultation = refreshTimed(next.consultation, byId, "staff");
+  const duties = next.duties ?? emptyDuties();
+  next.duties = {
+    reception: duties.reception.filter((person) => byId.has(person.id)).map((person) => asPerson(byId.get(person.id)!)),
+    support: duties.support.filter((person) => byId.has(person.id)).map((person) => asPerson(byId.get(person.id)!)),
+    transport: duties.transport.filter((person) => byId.has(person.id)).map((person) => asPerson(byId.get(person.id)!)),
+  };
   return next;
+}
+
+export function assignDuty(slot: SlotState, role: "reception" | "support" | "transport", person: PersonRef): { slot: SlotState; error: string } {
+  if (person.kind !== "staff") return { slot, error: "職員だけを選べます。" };
+  const duties = slot.duties ?? emptyDuties();
+  if (DUTY_TAKEN(duties, person.id)) return { slot, error: `${person.name}さんはすでに受入・サポート・送迎のいずれかに入っています。` };
+  if (staffBusy(slot, person)) return { slot, error: `${person.name}さんはこの時間に別の配置があるため、${roleLabel(role)}には入れません。` };
+  const next = clone(slot);
+  next.duties = readDuties(next.duties);
+  next.duties[role] = [...next.duties[role], asPerson(person)];
+  if (!next.staffOnDuty.some((item) => item.id === person.id)) next.staffOnDuty.push(asPerson(person));
+  return { slot: next, error: "" };
+}
+
+export function removeDuty(slot: SlotState, role: "reception" | "support" | "transport", id: string): SlotState {
+  const next = clone(slot);
+  next.duties = readDuties(next.duties);
+  next.duties[role] = next.duties[role].filter((person) => person.id !== id);
+  return next;
+}
+
+function DUTY_TAKEN(duties: ReturnType<typeof readDuties>, id: string) {
+  return duties.reception.some((person) => person.id === id) || duties.support.some((person) => person.id === id) || duties.transport.some((person) => person.id === id);
+}
+
+function roleLabel(role: "reception" | "support" | "transport") {
+  return role === "reception" ? "受入" : role === "support" ? "サポート" : "送迎";
+}
+
+function staffBusy(slot: SlotState, person: PersonRef) {
+  if (Object.values(slot.seats).some((people) => people.some((row) => row.id === person.id))) return true;
+  if (slot.areas.some((area) => area.people.some((row) => row.id === person.id) || area.staff.some((row) => row.id === person.id) || area.tanto.includes(person.name))) {
+    return true;
+  }
+  return slot.consultation.some((row) => row.id === person.id);
 }
 
 export function removePersonEntirely(slot: SlotState, id: string): SlotState {
@@ -731,6 +786,10 @@ export function removePersonEntirely(slot: SlotState, id: string): SlotState {
   takeOut(next, id);
   next.attendance = withoutId(next.attendance, id);
   next.staffOnDuty = withoutId(next.staffOnDuty, id);
+  next.duties = readDuties(next.duties);
+  next.duties.reception = withoutId(next.duties.reception, id);
+  next.duties.support = withoutId(next.duties.support, id);
+  next.duties.transport = withoutId(next.duties.transport, id);
   next.absent = withoutId(next.absent, id);
   next.consultation = withoutId(next.consultation, id);
   return next;

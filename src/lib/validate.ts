@@ -1,6 +1,7 @@
 import { defaultSettings } from "./defaults";
 import { quarterCountFor, spanConflict } from "./quarter";
 import { ensureSettingsAreas, ensureSpecialAreas, isSpecialAreaId, specialAreaName } from "./special-areas";
+import { dutyConflict, readDuties } from "./duties";
 import { alignSlot, areaLabel, seatCaption, workConflict } from "./slot-ops";
 import { normalizeTemporaryIds } from "./temporary";
 import type {
@@ -198,6 +199,21 @@ function validateSlot(value: unknown, settings: Settings, slotId: string): SlotS
   const consultation = timedList(row.consultation ?? [], "相談", 80, count);
   const absent = personList(row.absent ?? [], "欠席", 300);
   const staffOnDuty = personList(row.staffOnDuty ?? [], "職員", 80);
+  const duties = readDuties(row.duties);
+  if (row.duties != null) {
+    if (typeof row.duties !== "object" || Array.isArray(row.duties)) throw new ValidationError("受入・サポート・送迎の形式が正しくありません");
+    const rawDuties = row.duties as Record<string, unknown>;
+    for (const role of ["reception", "support", "transport"] as const) {
+      const list = rawDuties[role];
+      if (list == null) continue;
+      if (!Array.isArray(list) || list.length > 40) throw new ValidationError("受入・サポート・送迎の人数が多すぎます");
+      for (const item of list) {
+        if (!item || typeof item !== "object" || (item as { kind?: unknown }).kind !== "staff") {
+          throw new ValidationError("受入・サポート・送迎には職員だけを選べます");
+        }
+      }
+    }
+  }
   const memo = cleanText(row.memo ?? "", 2000);
   if (!Array.isArray(row.areas) || row.areas.length > 40) throw new ValidationError("作業場所が多すぎます");
   const areaIds = new Set<string>();
@@ -243,7 +259,7 @@ function validateSlot(value: unknown, settings: Settings, slotId: string): SlotS
     }
   }
   const slot = alignSlot(
-    { attendance, seats, areas: ensureSpecialAreas(areas), consultation, absent, staffOnDuty, notes, memo, timed: row.timed as SlotState["timed"] },
+    { attendance, seats, areas: ensureSpecialAreas(areas), consultation, absent, staffOnDuty, duties, notes, memo, timed: row.timed as SlotState["timed"] },
     settings,
     count,
   );
@@ -273,6 +289,8 @@ function validateSlot(value: unknown, settings: Settings, slotId: string): SlotS
   }
   const conflict = spanConflict(bookings, slot.quarterCount);
   if (conflict) throw new ValidationError(conflict);
+  const dutyIssue = dutyConflict(slot);
+  if (dutyIssue) throw new ValidationError(dutyIssue);
   return slot;
 }
 

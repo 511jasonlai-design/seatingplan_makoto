@@ -74,6 +74,14 @@ export type SideNote = {
 // Half-open intervals in 15-minute units from the beginning of the slot.
 export type SeatTime = { key: string; id: string; start: number; end: number };
 
+export type DutyRole = "reception" | "support" | "transport";
+
+export type SlotDuties = {
+  reception: PersonRef[];
+  support: PersonRef[];
+  transport: PersonRef[];
+};
+
 export type SlotState = {
   timed?: SeatTime[];
   attendance: PersonRef[];
@@ -82,6 +90,7 @@ export type SlotState = {
   consultation: TimedPerson[];
   absent: PersonRef[];
   staffOnDuty: PersonRef[];
+  duties: SlotDuties;
   notes: SideNote[];
   memo: string;
   quarterCount: number;
