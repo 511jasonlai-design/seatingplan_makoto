@@ -5,6 +5,7 @@ import { ApiError, api } from "@/lib/client";
 import { AccountPanel } from "./AccountPanel";
 import { useLocation } from "./LocationProvider";
 import { defaultSettings } from "@/lib/defaults";
+import { isSpecialAreaId, SPECIAL_AREAS } from "@/lib/special-areas";
 import { newId } from "@/lib/people";
 import type { Settings, TableConfig, TableZone } from "@/lib/types";
 
@@ -229,7 +230,7 @@ export function SettingsApp() {
       <section className="panel">
         <h2>作業場所の初期名</h2>
         <p className="muted">新しく開く時間帯の初期値です。各時間の名前は配置画面でその場で変えられます。</p>
-        {settings.areas.map((area, index) => (
+        {settings.areas.filter((area) => !isSpecialAreaId(area.id)).map((area, index, list) => (
           <div key={area.id} className="edit-line">
             <input
               value={area.name}
@@ -240,26 +241,49 @@ export function SettingsApp() {
                 setSettings({ ...settings, areas });
               }}
             />
-            <button type="button" className="btn small" onClick={() => setSettings({ ...settings, areas: move(settings.areas, index, -1) })}>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                const regular = list.map((item) => ({ ...item }));
+                setSettings({ ...settings, areas: [...move(regular, index, -1), ...SPECIAL_AREAS] });
+              }}
+            >
               上へ
             </button>
-            <button type="button" className="btn small" onClick={() => setSettings({ ...settings, areas: move(settings.areas, index, 1) })}>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                const regular = list.map((item) => ({ ...item }));
+                setSettings({ ...settings, areas: [...move(regular, index, 1), ...SPECIAL_AREAS] });
+              }}
+            >
               下へ
             </button>
             <button
               type="button"
               className="btn small"
-              onClick={() => setSettings({ ...settings, areas: settings.areas.filter((item) => item.id !== area.id) })}
+              onClick={() => setSettings({ ...settings, areas: [...settings.areas.filter((item) => item.id !== area.id && !isSpecialAreaId(item.id)), ...SPECIAL_AREAS] })}
             >
               削除
             </button>
+          </div>
+        ))}
+        <p className="muted">「外部の人とのモニタリング」と「内部の個別支援計画作成会議」は配置画面の固定欄です。ここでは変えられません。</p>
+        {SPECIAL_AREAS.map((area) => (
+          <div key={area.id} className="edit-line">
+            <input value={area.name} readOnly aria-label="固定の場所" />
           </div>
         ))}
         <button
           type="button"
           className="btn"
           onClick={() =>
-            setSettings({ ...settings, areas: [...settings.areas, { id: newId("area"), name: "新しい作業場所" }] })
+            setSettings({
+              ...settings,
+              areas: [...settings.areas.filter((item) => !isSpecialAreaId(item.id)), { id: newId("area"), name: "新しい作業場所" }, ...SPECIAL_AREAS],
+            })
           }
         >
           作業場所を追加

@@ -1,27 +1,32 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { PersonRef } from "@/lib/types";
+import type { DragPerson } from "@/lib/types";
 
-export type Ghost = { person: PersonRef; x: number; y: number };
+export type Ghost = { person: DragPerson; x: number; y: number };
 
-export function usePointerAssign(onAssign: (person: PersonRef, dropId: string) => void) {
+export function usePointerAssign(
+  onAssign: (person: DragPerson, dropId: string) => void,
+  onOpen?: (person: DragPerson) => void,
+) {
   const onAssignRef = useRef(onAssign);
   onAssignRef.current = onAssign;
-  const selectedRef = useRef<PersonRef | null>(null);
-  const [selected, setSelected] = useState<PersonRef | null>(null);
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const selectedRef = useRef<DragPerson | null>(null);
+  const [selected, setSelected] = useState<DragPerson | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => () => cleanupRef.current?.(), []);
 
-  function choose(person: PersonRef | null) {
-    selectedRef.current = person;
-    setSelected(person);
+  function choose(person: DragPerson | null) {
+    selectedRef.current = person?.drag?.kind === "placed" ? null : person;
+    setSelected(selectedRef.current);
   }
 
-  function bind(event: React.PointerEvent, person: PersonRef | null) {
+  function bind(event: React.PointerEvent, person: DragPerson | null) {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest("button, input, textarea, select, a")) return;
@@ -66,9 +71,12 @@ export function usePointerAssign(onAssign: (person: PersonRef, dropId: string) =
       cleanupRef.current = null;
       const hit = at(ev.clientX, ev.clientY);
       const armed = selectedRef.current;
+      const placed = person?.drag?.kind === "placed";
       if (dragging && person) {
         if (hit.dropId) onAssignRef.current(person, hit.dropId);
-        choose(hit.dropId ? null : person);
+        choose(placed || hit.dropId ? null : person);
+      } else if (placed && person) {
+        onOpenRef.current?.(person);
       } else if (armed && hit.dropId && hit.personId !== armed.id && !hit.dropId.startsWith("tanto:")) {
         onAssignRef.current(armed, hit.dropId);
         choose(null);

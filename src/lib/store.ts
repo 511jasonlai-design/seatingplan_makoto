@@ -11,7 +11,7 @@ import { materializeSlots } from "./slot-ops";
 import { emptySchedule, normalizeSchedule } from "./schedule";
 import type { SheetPayload } from "./sheet-types";
 import type { DataSpace, PersonRow, ScheduleData, Settings } from "./types";
-import { ValidationError, cleanName, validateSettings, validateSlots } from "./validate";
+import { ValidationError, cleanName, validateSettings, validateSlots, validateTemporary } from "./validate";
 
 type PersonDb = {
   id: string;
@@ -280,6 +280,7 @@ export async function getDay(space: DataSpace, location: LocationId, date: strin
   version: number;
   sample: boolean;
   slots: Record<string, unknown>;
+  temporary: string[];
   updatedAt: string | null;
 }> {
   if (!isIsoDate(date)) throw new ValidationError("日付が正しくありません");
@@ -289,7 +290,7 @@ export async function getDay(space: DataSpace, location: LocationId, date: strin
      from day_records where space = $1 and location = $2 and day = $3::date`,
     [space, location, date],
   );
-  if (rows.length === 0) return { date, version: 0, sample: false, slots: {}, updatedAt: null };
+  if (rows.length === 0) return { date, version: 0, sample: false, slots: {}, temporary: [], updatedAt: null };
   const data = asRecord(rows[0].data);
   const slots = readDaySlots(data, asNumber(rows[0].version));
   return {
@@ -297,6 +298,7 @@ export async function getDay(space: DataSpace, location: LocationId, date: strin
     version: asNumber(rows[0].version),
     sample: data.sample === true,
     slots,
+    temporary: Array.isArray(data.temporary) ? validateTemporary(data.temporary) : [],
     updatedAt: rows[0].updated_at,
   };
 }
@@ -308,6 +310,7 @@ export async function saveDay(
   slotsInput: unknown,
   version: number,
   force: boolean,
+  temporaryInput?: unknown,
 ): Promise<{ version: number } | { conflict: true }> {
   if (!isIsoDate(date)) throw new ValidationError("日付が正しくありません");
   const { settings } = await loadSettings(space, location);
@@ -319,7 +322,10 @@ export async function saveDay(
   const sample = data.sample === true;
   const previous = existing.length ? materializeSlots(readDaySlots(data, asNumber(existing[0].version)), settings) : undefined;
   const slots = validateSlots(slotsInput, settings, previous);
-  const payload = JSON.stringify({ sample, slots });
+  const roster = await listPeople(space, location);
+  const allowed = new Set(roster.filter((person) => person.kind === "user" && person.active).map((person) => person.id));
+  const temporary = validateTemporary(temporaryInput === undefined ? data.temporary ?? [] : temporaryInput, allowed);
+  const payload = JSON.stringify({ sample, slots, temporary });
   if (existing.length === 0) {
     if (!allowBurst(`day:${space}:${location}`, 30, 60_000)) {
       throw new ValidationError("新しい日付の保存が続いています。少し待ってからもう一度お試しください");

@@ -7,8 +7,10 @@ import { ApiError, api } from "@/lib/client";
 import { formatJaDate, isIsoDate, todayTokyo, weekdayMon1 } from "@/lib/dates";
 import { personLabel } from "@/lib/people";
 import { areaLabel, dailyWorkers, printError, slotsForDay } from "@/lib/slot-ops";
+import { regularAreas, specialAreasOf } from "@/lib/special-areas";
+import { applyTemporaryToSlots, scheduledUserIds, temporaryPeople } from "@/lib/temporary";
 import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
-import { boundaries } from "@/lib/quarter";
+import { slotTimes } from "@/lib/quarter";
 import { FloorPlan } from "./FloorPlan";
 import { useLocation } from "./LocationProvider";
 
@@ -29,7 +31,7 @@ export function PrintApp() {
     setStatus("loading");
     void Promise.all([
       api<{ settings: Settings }>("/api/settings"),
-      api<{ slots: Record<string, unknown>; sample: boolean; version: number }>(`/api/days/${date}`),
+      api<{ slots: Record<string, unknown>; sample: boolean; version: number; temporary?: string[] }>(`/api/days/${date}`),
       api<{ people: PersonRow[] }>("/api/roster"),
       api<{ schedule: ScheduleData }>("/api/schedule"),
     ])
@@ -39,7 +41,9 @@ export function PrintApp() {
           .filter((person) => person.active && person.kind === "user")
           .map((person) => ({ id: person.id, name: person.name, number: person.number, kind: person.kind }));
         setSettings(settingsRes.settings);
-        setSlots(slotsForDay(dayRes.slots, settingsRes.settings, scheduleRes.schedule, people, weekdayMon1(date)));
+        const weekday = weekdayMon1(date);
+        const next = slotsForDay(dayRes.slots, settingsRes.settings, scheduleRes.schedule, people, weekday);
+        setSlots(applyTemporaryToSlots(next, temporaryPeople(dayRes.temporary ?? [], people, scheduledUserIds(scheduleRes.schedule, weekday))));
         setSample(dayRes.sample);
         setStatus("ready");
       })
@@ -97,9 +101,19 @@ export function PrintApp() {
                   </span>
                 ))}
               </div>
-              <FloorPlan tables={settings.tables} slot={slot} times={boundaries(item.label)} mode="print" />
+              <FloorPlan tables={settings.tables} seats={slot.seats} times={slotTimes(item.label)} mode="print" />
+              <div className="print-special">
+                {specialAreasOf(slot.areas).map((area) => (
+                  <div key={area.id} className={`print-area print-special-box print-${area.id}`}>
+                    <b>{area.name}</b>
+                    {area.tanto && <span>担当 {area.tanto}</span>}
+                    <span>{area.people.map((person) => personLabel(person)).join("、")}</span>
+                    {area.staff.length > 0 && <span>職員 {area.staff.map((person) => person.name).join("、")}</span>}
+                  </div>
+                ))}
+              </div>
               <div className="print-areas">
-                {slot.areas.map((area) => (
+                {regularAreas(slot.areas).map((area) => (
                   <div key={area.id} className="print-area">
                     <b>{areaLabel(area)}</b>
                     {area.tanto && <span>担当 {area.tanto}</span>}

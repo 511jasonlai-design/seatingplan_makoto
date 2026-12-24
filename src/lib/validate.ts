@@ -1,7 +1,8 @@
 import { defaultSettings } from "./defaults";
-import { boundaries } from "./quarter";
-import { validateTimes } from "./seat-times";
-import { alignSlot, workConflict } from "./slot-ops";
+import { quarterCountFor, spanConflict } from "./quarter";
+import { ensureSettingsAreas, ensureSpecialAreas, isSpecialAreaId, specialAreaName } from "./special-areas";
+import { alignSlot, areaLabel, seatCaption, workConflict } from "./slot-ops";
+import { normalizeTemporaryIds } from "./temporary";
 import type {
   AreaTemplate,
   NoteTemplate,
@@ -11,6 +12,7 @@ import type {
   SlotState,
   TableConfig,
   TableZone,
+  TimedPerson,
 } from "./types";
 
 export class ValidationError extends Error {
@@ -69,6 +71,24 @@ function personList(value: unknown, label: string, max: number): PersonRef[] {
   return people;
 }
 
+function timedPerson(value: unknown, count: number): TimedPerson {
+  const person = personRef(value);
+  const row = value as Record<string, unknown>;
+  let start = Number.isInteger(row.start) ? Number(row.start) : 0;
+  let end = Number.isInteger(row.end) ? Number(row.end) : count;
+  if (start < 0) start = 0;
+  if (end > count) end = count;
+  if (start >= end) throw new ValidationError("開始と終了の時刻を確認してください。");
+  return { ...person, start, end };
+}
+
+function timedList(value: unknown, label: string, max: number, count: number): TimedPerson[] {
+  if (value == null) return [];
+  const list = Array.isArray(value) ? value : [value];
+  if (list.length > max) throw new ValidationError(`${label}が多すぎます`);
+  return list.filter((item) => item != null).map((item) => timedPerson(item, count));
+}
+
 export function validateSettings(value: unknown): Settings {
   if (!value || typeof value !== "object") throw new ValidationError("設定の形式が正しくありません");
   const row = value as Record<string, unknown>;
@@ -124,7 +144,7 @@ export function validateSettings(value: unknown): Settings {
     tables.push({ id, label, cols, seats, zone });
   }
 
-  const areas = namedList<AreaTemplate>(row.areas, "作業場所", 40, (id, name) => ({ id, name }));
+  const areas = ensureSettingsAreas(namedList<AreaTemplate>(row.areas, "作業場所", 40, (id, name) => ({ id, name })));
   const notes = namedList<NoteTemplate>(row.notes, "メモ欄", 20, (id, name) => ({ id, label: name }), "label");
   return { facilityName, slots, tables, areas, notes, demo: false };
 }
@@ -173,8 +193,9 @@ export function validateSlots(value: unknown, settings: Settings, previous?: Rec
 function validateSlot(value: unknown, settings: Settings, slotId: string): SlotState {
   if (!value || typeof value !== "object") throw new ValidationError("時間の配置が正しくありません");
   const row = value as Record<string, unknown>;
+  const count = quarterCountFor(settings.slots.find((item) => item.id === slotId)?.label ?? "");
   const attendance = personList(row.attendance ?? [], "出勤", 300);
-  const consultation = personList(row.consultation ?? [], "相談", 80);
+  const consultation = timedList(row.consultation ?? [], "相談", 80, count);
   const absent = personList(row.absent ?? [], "欠席", 300);
   const staffOnDuty = personList(row.staffOnDuty ?? [], "職員", 80);
   const memo = cleanText(row.memo ?? "", 2000);
@@ -184,7 +205,7 @@ function validateSlot(value: unknown, settings: Settings, slotId: string): SlotS
     if (!item || typeof item !== "object") throw new ValidationError("作業場所の形式が正しくありません");
     const area = item as Record<string, unknown>;
     const id = cleanId(area.id);
-    const name = cleanName(area.name, 40);
+    const name = isSpecialAreaId(id) ? specialAreaName(id) : cleanName(area.name, 40);
     if (!id || !name) throw new ValidationError("作業場所の名前を入力してください");
     if (areaIds.has(id)) throw new ValidationError("作業場所が重複しています");
     areaIds.add(id);
@@ -197,8 +218,8 @@ function validateSlot(value: unknown, settings: Settings, slotId: string): SlotS
       id,
       name,
       tanto: cleanText(area.tanto ?? "", 200).trim(),
-      people: personList(area.people ?? [], name, 80),
-      staff: personList(area.staff ?? [], `${name}の職員`, 40),
+      people: timedList(area.people ?? [], name, 80, count),
+      staff: timedList(area.staff ?? [], `${name}の職員`, 40, count),
     };
   });
   if (!Array.isArray(row.notes) || row.notes.length > 30) throw new ValidationError("メモ欄が多すぎます");
@@ -213,26 +234,53 @@ function validateSlot(value: unknown, settings: Settings, slotId: string): SlotS
     noteIds.add(id);
     return { id, label, value: cleanText(note.value ?? "", 200).trim() };
   });
-  const seats: Record<string, PersonRef | null> = {};
+  const seats: SlotState["seats"] = {};
   const rawSeats = row.seats && typeof row.seats === "object" ? (row.seats as Record<string, unknown>) : {};
   for (const table of settings.tables) {
     for (const seat of table.seats) {
       const key = `${table.id}:${seat}`;
-      const occupant = rawSeats[key];
-      seats[key] = occupant == null ? null : personRef(occupant);
+      seats[key] = timedList(rawSeats[key] ?? [], key, 16, count);
     }
   }
-  const slot = alignSlot({ attendance, seats, areas, consultation, absent, staffOnDuty, notes, memo }, settings);
-  if (row.timed !== undefined) {
-    const count = boundaries(settings.slots.find(s => s.id === slotId)?.label ?? "").length - 1;
-    if (!Array.isArray(row.timed) || row.timed.length > Object.keys(seats).length * Math.max(0, count)) {
-      throw new ValidationError("座席の時間データが正しくありません");
+  const slot = alignSlot(
+    { attendance, seats, areas: ensureSpecialAreas(areas), consultation, absent, staffOnDuty, notes, memo, timed: row.timed as SlotState["timed"] },
+    settings,
+    count,
+  );
+  const bookings = [];
+  for (const [key, people] of Object.entries(slot.seats)) {
+    for (const person of people) {
+      bookings.push({
+        personId: person.id,
+        place: `seat:${key}`,
+        exclusive: true,
+        start: person.start,
+        end: person.end,
+        label: seatCaption(key, settings.tables),
+      });
     }
-    const error = validateTimes(slot, row.timed, count);
-    if (error) throw new ValidationError(error);
-    slot.timed = row.timed.map(({ key, id, start, end }) => ({ key, id, start, end }));
   }
+  for (const area of slot.areas) {
+    for (const person of area.people) {
+      bookings.push({ personId: person.id, place: `area-people:${area.id}`, exclusive: false, start: person.start, end: person.end, label: areaLabel(area) });
+    }
+    for (const person of area.staff) {
+      bookings.push({ personId: person.id, place: `area-staff:${area.id}`, exclusive: false, start: person.start, end: person.end, label: `${areaLabel(area)}（職員）` });
+    }
+  }
+  for (const person of slot.consultation) {
+    bookings.push({ personId: person.id, place: "consult", exclusive: false, start: person.start, end: person.end, label: "相談" });
+  }
+  const conflict = spanConflict(bookings, slot.quarterCount);
+  if (conflict) throw new ValidationError(conflict);
   return slot;
+}
+
+export function validateTemporary(value: unknown, allowedIds?: Set<string>): string[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new ValidationError("臨時出席の形式が正しくありません");
+  if (value.length > 300) throw new ValidationError("臨時出席が多すぎます");
+  return normalizeTemporaryIds(value, allowedIds);
 }
 
 export function settingsForMigration(value: unknown): Settings {

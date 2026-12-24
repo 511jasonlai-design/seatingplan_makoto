@@ -51,13 +51,18 @@ export type Settings = {
   demo: boolean;
 };
 
+export type TimedPerson = PersonRef & {
+  start: number;
+  end: number;
+};
+
 export type WorkArea = {
   workType?: "就労" | "支援" | "";
   id: string;
   name: string;
   tanto: string;
-  people: PersonRef[];
-  staff: PersonRef[];
+  people: TimedPerson[];
+  staff: TimedPerson[];
 };
 
 export type SideNote = {
@@ -72,13 +77,35 @@ export type SeatTime = { key: string; id: string; start: number; end: number };
 export type SlotState = {
   timed?: SeatTime[];
   attendance: PersonRef[];
-  seats: Record<string, PersonRef | null>;
+  seats: Record<string, TimedPerson[]>;
   areas: WorkArea[];
-  consultation: PersonRef[];
+  consultation: TimedPerson[];
   absent: PersonRef[];
   staffOnDuty: PersonRef[];
   notes: SideNote[];
   memo: string;
+  quarterCount: number;
+};
+
+export type PlaceTarget =
+  | { type: "seat"; key: string }
+  | { type: "area-people"; areaId: string }
+  | { type: "area-staff"; areaId: string }
+  | { type: "consult" };
+
+export type DragInfo =
+  | { kind: "list" }
+  | { kind: "placed"; place: PlaceTarget; start: number; end: number };
+
+export type DragPerson = PersonRef & { drag?: DragInfo };
+
+export type SpanEdit = {
+  person: PersonRef;
+  origin: { place: PlaceTarget; start: number };
+  start: number;
+  end: number;
+  target: PlaceTarget | null;
+  split: number;
 };
 
 export type Placement =
