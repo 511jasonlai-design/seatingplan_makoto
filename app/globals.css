@@ -230,16 +230,26 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 }
 .slot-duties {
   display: grid;
-  gap: 6px;
-  min-width: min(100%, 280px);
-  padding: 8px 10px;
+  grid-template-columns: minmax(240px, 1fr) minmax(260px, 1.15fr);
+  gap: 12px;
+  width: min(100%, 720px);
+  margin-left: auto;
+  padding: 10px;
   background: var(--card);
   border: 1px solid var(--line);
 }
-.slot-duty { display: grid; grid-template-columns: 5.5rem 1fr; gap: 4px 8px; align-items: center; }
-.slot-duty select { min-height: 36px; }
-.slot-duty-people { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; }
+.slot-duty-col, .slot-memo-col { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.slot-duty-col h2, .slot-memo-col h2 { margin: 0; font-size: 0.95rem; }
+.duty-card { border: 1px solid var(--line); padding: 8px; display: grid; gap: 6px; background: #fffdf8; }
+.slot-duty-people { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .slot-duty-person { display: inline-flex; align-items: center; border: 1px solid var(--line); padding: 0 2px 0 8px; background: var(--staff); }
+.duty-add { border-style: dashed; }
+.memo-row { display: grid; grid-template-columns: 5.6rem minmax(0, 1fr) 32px 32px; gap: 4px; align-items: center; position: relative; }
+.memo-row .note-label { min-height: 36px; font-weight: 700; background: #efe6d4; }
+.memo-row input { min-width: 0; min-height: 36px; }
+.staff-pick { display: grid; gap: 2px; max-height: 160px; overflow: auto; border: 1px solid var(--line); background: white; padding: 4px; }
+.staff-pick button { text-align: left; min-height: 32px; border: 0; background: transparent; }
+.memo-pick { grid-column: 1 / -1; }
 .print-duties { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
 .duty-line span {
   display: inline-block;
@@ -508,6 +518,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .print-floor .table-cap { font-size: 7pt; padding: 0 4px; }
 
 @media (max-width: 980px) {
+  .slot-duties { grid-template-columns: 1fr; width: 100%; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .roster-grid, .bins { grid-template-columns: 1fr; }
   .dock { order: -1; position: sticky; top: 0; z-index: 5; max-height: 38vh; background: var(--paper); }

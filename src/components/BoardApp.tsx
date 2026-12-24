@@ -8,6 +8,7 @@ import { addIsoDays, formatJaDate, formatJaTime, isIsoDate, todayTokyo, weekdayL
 import { newId, personLabel } from "@/lib/people";
 import { isFullSpan, slotTimes, spanLabel } from "@/lib/quarter";
 import { DUTY_ROLES, dutyLabel, dutyRoleOf, emptyDuties } from "@/lib/duties";
+import { appendNoteName, displayNoteLabel } from "@/lib/note-text";
 import { isSpecialAreaId, regularAreas, specialAreasOf } from "@/lib/special-areas";
 import {
   addTemporaryToSlots,
@@ -742,6 +743,7 @@ export function BoardApp() {
           <li>人がその時間ずっと入っている席へ、まだどこにもいない人を重ねると入れ替わります。出勤一覧へ戻すか、置いた名前を座席や作業場所の外へドラッグすると、その予定が外れます。席のすぐ外は、いちばん近い席や欄に入ります。</li>
           <li>まだ保存していない時間の出勤は、その曜日のスケジュールが初期値です。職員の当番は前の時間から写ります。座席ごと写すには「前の時間をコピー」です。</li>
           <li>右上の受入・サポート・送迎は職員だけを選べます。ここに入った職員は、その時間にほかの席・作業・担当へ置けません。外すとまた配置できます。</li>
+          <li>右上は左が職員の担当、右がメモです。担当は「＋ 職員」から選びます。メモは手で直せます。小さな＋から職員名を文へ足せます。既定の送迎メモの保存名は送迎のままです。＋ メモ欄を追加すると、欄を増やせます。</li>
         </ul>
       </details>
 
@@ -761,59 +763,35 @@ export function BoardApp() {
                 else replaceSlot(result.slot, true);
               }}
               onRemove={(role, id) => replaceSlot(removeDuty(slot, role, id), true)}
-            />
-          </div>
-          <div className="notes">
-            {slot.notes.map((note) => (
-              <label key={note.id} className="note-field">
-                <input
-                  className="note-label"
-                  aria-label="メモ欄の名前"
-                  value={note.label}
-                  maxLength={30}
-                  onChange={(event) =>
-                    patchSlot((draft) => {
-                      const found = draft.notes.find((item) => item.id === note.id);
-                      if (found) found.label = event.target.value;
-                    })
-                  }
-                />
-                <input
-                  value={note.value}
-                  maxLength={200}
-                  aria-label={note.label}
-                  onChange={(event) =>
-                    patchSlot((draft) => {
-                      const found = draft.notes.find((item) => item.id === note.id);
-                      if (found) found.value = event.target.value;
-                    })
-                  }
-                />
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="このメモ欄を削除"
-                  onClick={() =>
-                    patchSlot((draft) => {
-                      draft.notes = draft.notes.filter((item) => item.id !== note.id);
-                    }, true)
-                  }
-                >
-                  ×
-                </button>
-              </label>
-            ))}
-            <button
-              type="button"
-              className="btn small"
-              onClick={() =>
+              onNoteLabel={(id, label) =>
+                patchSlot((draft) => {
+                  const found = draft.notes.find((item) => item.id === id);
+                  if (found) found.label = label;
+                })
+              }
+              onNoteValue={(id, value) =>
+                patchSlot((draft) => {
+                  const found = draft.notes.find((item) => item.id === id);
+                  if (found) found.value = value;
+                })
+              }
+              onNoteStaff={(id, name) =>
+                patchSlot((draft) => {
+                  const found = draft.notes.find((item) => item.id === id);
+                  if (found) found.value = appendNoteName(found.value, name);
+                }, true)
+              }
+              onNoteRemove={(id) =>
+                patchSlot((draft) => {
+                  draft.notes = draft.notes.filter((item) => item.id !== id);
+                }, true)
+              }
+              onNoteAdd={() =>
                 patchSlot((draft) => {
                   draft.notes.push({ id: newId("note"), label: "メモ", value: "" });
                 }, true)
               }
-            >
-              メモ欄を追加
-            </button>
+            />
           </div>
 
           <div className="floor-scroll">
@@ -1242,49 +1220,131 @@ function SlotDuties({
   staff,
   onAdd,
   onRemove,
+  onNoteLabel,
+  onNoteValue,
+  onNoteStaff,
+  onNoteRemove,
+  onNoteAdd,
 }: {
   slot: SlotState;
   staff: PersonRef[];
   onAdd: (role: DutyRole, person: PersonRef) => void;
   onRemove: (role: DutyRole, id: string) => void;
+  onNoteLabel: (id: string, label: string) => void;
+  onNoteValue: (id: string, value: string) => void;
+  onNoteStaff: (id: string, name: string) => void;
+  onNoteRemove: (id: string) => void;
+  onNoteAdd: () => void;
 }) {
   const duties = slot.duties ?? emptyDuties();
   const taken = new Set([...duties.reception, ...duties.support, ...duties.transport].map((person) => person.id));
+  const staffChoices = staff.filter((person) => person.kind === "staff");
+  const [openPicker, setOpenPicker] = useState<string | null>(null);
   return (
-    <section className="slot-duties" aria-label="受入・サポート・送迎">
-      {DUTY_ROLES.map((role) => {
-        const choices = staff.filter((person) => person.kind === "staff" && !taken.has(person.id));
-        return (
-          <div key={role.id} className="slot-duty">
-            <strong>{role.label}</strong>
-            <select
-              aria-label={`${role.label}の職員`}
-              value=""
-              onChange={(event) => {
-                const person = staff.find((item) => item.id === event.target.value);
-                if (person) onAdd(role.id, person);
-              }}
-            >
-              <option value="">職員を選ぶ</option>
-              {choices.map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.name}
-                </option>
-              ))}
-            </select>
-            <div className="slot-duty-people">
-              {duties[role.id].map((person) => (
-                <span key={person.id} className="slot-duty-person">
-                  {person.name}
-                  <button type="button" className="icon-btn" aria-label={`${person.name}を${role.label}から外す`} onClick={() => onRemove(role.id, person.id)}>
-                    ×
-                  </button>
-                </span>
-              ))}
+    <section className="slot-duties" aria-label="職員の担当とメモ">
+      <div className="slot-duty-col">
+        <h2>職員の担当</h2>
+        {DUTY_ROLES.map((role) => {
+          const choices = staffChoices.filter((person) => !taken.has(person.id));
+          const pickerId = `duty:${role.id}`;
+          return (
+            <div key={role.id} className="duty-card">
+              <strong>{role.label}</strong>
+              <div className="slot-duty-people">
+                {duties[role.id].map((person) => (
+                  <span key={person.id} className="slot-duty-person">
+                    {person.name}
+                    <button type="button" className="icon-btn" aria-label={`${person.name}を${role.label}から外す`} onClick={() => onRemove(role.id, person.id)}>
+                      ×
+                    </button>
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  className="btn small duty-add"
+                  aria-expanded={openPicker === pickerId}
+                  aria-label={`${role.label}に職員を追加`}
+                  onClick={() => setOpenPicker((current) => (current === pickerId ? null : pickerId))}
+                >
+                  ＋ 職員
+                </button>
+              </div>
+              {openPicker === pickerId && (
+                <div className="staff-pick" role="listbox" aria-label={`${role.label}の職員`}>
+                  {choices.length === 0 && <p className="muted">選べる職員はいません。</p>}
+                  {choices.map((person) => (
+                    <button
+                      key={person.id}
+                      type="button"
+                      onClick={() => {
+                        onAdd(role.id, person);
+                        setOpenPicker(null);
+                      }}
+                    >
+                      {person.name}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
+      <div className="slot-memo-col">
+        <h2>メモ</h2>
+        {slot.notes.map((note) => {
+          const shown = displayNoteLabel(note.label);
+          const pickerId = `note:${note.id}`;
+          return (
+            <div key={note.id} className="memo-row">
+              <input
+                className="note-label"
+                aria-label="メモ欄の名前"
+                value={shown}
+                maxLength={30}
+                onChange={(event) => onNoteLabel(note.id, event.target.value)}
+              />
+              <input
+                value={note.value}
+                maxLength={200}
+                aria-label={shown}
+                onChange={(event) => onNoteValue(note.id, event.target.value)}
+              />
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`${shown}に職員名を足す`}
+                aria-expanded={openPicker === pickerId}
+                onClick={() => setOpenPicker((current) => (current === pickerId ? null : pickerId))}
+              >
+                ＋
+              </button>
+              <button type="button" className="icon-btn" aria-label="このメモ欄を削除" onClick={() => onNoteRemove(note.id)}>
+                ×
+              </button>
+              {openPicker === pickerId && (
+                <div className="staff-pick memo-pick" role="listbox" aria-label={`${shown}に足す職員`}>
+                  {staffChoices.map((person) => (
+                    <button
+                      key={person.id}
+                      type="button"
+                      onClick={() => {
+                        onNoteStaff(note.id, person.name);
+                        setOpenPicker(null);
+                      }}
+                    >
+                      {person.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <button type="button" className="btn small" onClick={onNoteAdd}>
+          ＋ メモ欄を追加
+        </button>
+      </div>
     </section>
   );
 }

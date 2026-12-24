@@ -8,6 +8,7 @@ import { formatJaDate, isIsoDate, todayTokyo, weekdayMon1 } from "@/lib/dates";
 import { personLabel } from "@/lib/people";
 import { areaLabel, dailyWorkers, printError, slotsForDay } from "@/lib/slot-ops";
 import { DUTY_ROLES, emptyDuties } from "@/lib/duties";
+import { displayNoteLabel } from "@/lib/note-text";
 import { regularAreas, specialAreasOf } from "@/lib/special-areas";
 import { applyTemporaryToSlots, scheduledUserIds, temporaryPeople } from "@/lib/temporary";
 import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
@@ -98,11 +99,6 @@ export function PrintApp() {
                 <div className="print-slot-head">
                   <strong>{item.label}</strong>
                   <span>職員: {slot.staffOnDuty.map((person) => person.name).join("、") || "—"}</span>
-                  {notes.map((note) => (
-                    <span key={note.id}>
-                      {note.label}: {note.value}
-                    </span>
-                  ))}
                   <span className="print-duties">
                     {DUTY_ROLES.map((role) => {
                       const people = (slot.duties ?? emptyDuties())[role.id];
@@ -112,6 +108,11 @@ export function PrintApp() {
                         </span>
                       );
                     })}
+                    {notes.map((note) => (
+                      <span key={note.id}>
+                        {displayNoteLabel(note.label)}: {note.value}
+                      </span>
+                    ))}
                   </span>
                 </div>
                 <FloorPlan tables={settings.tables} seats={slot.seats} times={slotTimes(item.label)} mode="print" />
