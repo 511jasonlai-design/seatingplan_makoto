@@ -11,6 +11,7 @@ import { DUTY_ROLES, emptyDuties } from "@/lib/duties";
 import { regularAreas, specialAreasOf } from "@/lib/special-areas";
 import { applyTemporaryToSlots, scheduledUserIds, temporaryPeople } from "@/lib/temporary";
 import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
+import { printSlotPages } from "@/lib/drop-target";
 import { slotTimes } from "@/lib/quarter";
 import { FloorPlan } from "./FloorPlan";
 import { useLocation } from "./LocationProvider";
@@ -78,82 +79,84 @@ export function PrintApp() {
         <button type="button" className="btn primary" onClick={() => window.print()}>
           印刷する
         </button>
-        <span className="muted">A4縦。ブラウザの印刷で余白を「なし」か「最小」にすると紙面に近くなります。</span>
+        <span className="muted">A4縦・2ページ。ブラウザの印刷で余白を「なし」か「最小」にすると紙面に近くなります。</span>
       </div>
-      <article className="print-sheet">
-        <header className="print-head">
-          <h1>{settings.facilityName}</h1>
-          <p>{locationName} {formatJaDate(date)}</p>
-          <strong>施設外就労（当日）{total}人</strong>
-          {sample && <strong className="sample-mark">見本</strong>}
-        </header>
-        {settings.slots.map((item) => {
-          const slot = slots[item.id];
-          if (!slot) return null;
-          const notes = slot.notes.filter((note) => note.value.trim());
-          return (
-            <section key={item.id} className="print-slot">
-              <div className="print-slot-head">
-                <strong>{item.label}</strong>
-                <span>職員: {slot.staffOnDuty.map((person) => person.name).join("、") || "—"}</span>
-                {notes.map((note) => (
-                  <span key={note.id}>
-                    {note.label}: {note.value}
+      {printSlotPages(settings.slots).map((pageSlots, pageIndex) => (
+        <article key={pageIndex} className="print-sheet">
+          <header className="print-head">
+            <h1>{settings.facilityName}</h1>
+            <p>{locationName} {formatJaDate(date)}</p>
+            <strong>施設外就労（当日）{total}人</strong>
+            {sample && <strong className="sample-mark">見本</strong>}
+          </header>
+          {pageSlots.map((item) => {
+            const slot = slots[item.id];
+            if (!slot) return null;
+            const notes = slot.notes.filter((note) => note.value.trim());
+            return (
+              <section key={item.id} className="print-slot">
+                <div className="print-slot-head">
+                  <strong>{item.label}</strong>
+                  <span>職員: {slot.staffOnDuty.map((person) => person.name).join("、") || "—"}</span>
+                  {notes.map((note) => (
+                    <span key={note.id}>
+                      {note.label}: {note.value}
+                    </span>
+                  ))}
+                  <span className="print-duties">
+                    {DUTY_ROLES.map((role) => {
+                      const people = (slot.duties ?? emptyDuties())[role.id];
+                      return (
+                        <span key={role.id}>
+                          {role.label}: {people.map((person) => person.name).join("、") || "—"}
+                        </span>
+                      );
+                    })}
                   </span>
-                ))}
-                <span className="print-duties">
-                  {DUTY_ROLES.map((role) => {
-                    const people = (slot.duties ?? emptyDuties())[role.id];
+                </div>
+                <FloorPlan tables={settings.tables} seats={slot.seats} times={slotTimes(item.label)} mode="print" />
+                <div className="print-areas">
+                  {regularAreas(slot.areas).map((area) => (
+                    <div key={area.id} className="print-area">
+                      <b>{areaLabel(area)}</b>
+                      {area.tanto && <span>担当 {area.tanto}</span>}
+                      <span>{area.people.map((person) => personLabel(person)).join("、")}</span>
+                      {area.staff.length > 0 && <span>職員 {area.staff.map((person) => person.name).join("、")}</span>}
+                    </div>
+                  ))}
+                </div>
+                <div className="print-special">
+                  {specialAreasOf(slot.areas).map((area) => {
+                    const times = slotTimes(item.label);
+                    const rows = [...area.people, ...area.staff];
+                    const start = rows.length ? Math.min(...rows.map((person) => person.start)) : 0;
+                    const end = rows.length ? Math.max(...rows.map((person) => person.end)) : slot.quarterCount;
+                    const activityTime = times[start] && times[end] ? `${times[start]}〜${times[end]}` : "";
+                    const personTime = (person: { name: string; number: number | null; start: number; end: number }) => {
+                      const span = times[person.start] && times[person.end] ? ` ${times[person.start]}〜${times[person.end]}` : "";
+                      return `${personLabel(person)}${span}`;
+                    };
                     return (
-                      <span key={role.id}>
-                        {role.label}: {people.map((person) => person.name).join("、") || "—"}
-                      </span>
+                      <div key={area.id} className={`print-area print-special-box print-${area.id}`}>
+                        <b>{area.name}</b>
+                        {activityTime && <span>{activityTime}</span>}
+                        {area.id !== "area-meeting" && area.tanto && <span>担当 {area.tanto}</span>}
+                        <span>{area.people.map((person) => personTime(person)).join("、")}</span>
+                        {area.staff.length > 0 && <span>職員 {area.staff.map((person) => personTime(person)).join("、")}</span>}
+                      </div>
                     );
                   })}
-                </span>
-              </div>
-              <FloorPlan tables={settings.tables} seats={slot.seats} times={slotTimes(item.label)} mode="print" />
-              <div className="print-areas">
-                {regularAreas(slot.areas).map((area) => (
-                  <div key={area.id} className="print-area">
-                    <b>{areaLabel(area)}</b>
-                    {area.tanto && <span>担当 {area.tanto}</span>}
-                    <span>{area.people.map((person) => personLabel(person)).join("、")}</span>
-                    {area.staff.length > 0 && <span>職員 {area.staff.map((person) => person.name).join("、")}</span>}
-                  </div>
-                ))}
-              </div>
-              <div className="print-special">
-                {specialAreasOf(slot.areas).map((area) => {
-                  const times = slotTimes(item.label);
-                  const rows = [...area.people, ...area.staff];
-                  const start = rows.length ? Math.min(...rows.map((person) => person.start)) : 0;
-                  const end = rows.length ? Math.max(...rows.map((person) => person.end)) : slot.quarterCount;
-                  const activityTime = times[start] && times[end] ? `${times[start]}〜${times[end]}` : "";
-                  const personTime = (person: { name: string; number: number | null; start: number; end: number }) => {
-                    const span = times[person.start] && times[person.end] ? ` ${times[person.start]}〜${times[person.end]}` : "";
-                    return `${personLabel(person)}${span}`;
-                  };
-                  return (
-                    <div key={area.id} className={`print-area print-special-box print-${area.id}`}>
-                      <b>{area.name}</b>
-                      {activityTime && <span>{activityTime}</span>}
-                      {area.id !== "area-meeting" && area.tanto && <span>担当 {area.tanto}</span>}
-                      <span>{area.people.map((person) => personTime(person)).join("、")}</span>
-                      {area.staff.length > 0 && <span>職員 {area.staff.map((person) => personTime(person)).join("、")}</span>}
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="print-foot">
-                <span>相談: {slot.consultation.map((person) => personLabel(person)).join("、") || "—"}</span>
-                <span>欠席: {slot.absent.map((person) => personLabel(person)).join("、") || "—"}</span>
-                {slot.memo.trim() && <span>メモ: {slot.memo}</span>}
-              </div>
-            </section>
-          );
-        })}
-      </article>
+                </div>
+                <div className="print-foot">
+                  <span>相談: {slot.consultation.map((person) => personLabel(person)).join("、") || "—"}</span>
+                  <span>欠席: {slot.absent.map((person) => personLabel(person)).join("、") || "—"}</span>
+                  {slot.memo.trim() && <span>メモ: {slot.memo}</span>}
+                </div>
+              </section>
+            );
+          })}
+        </article>
+      ))}
     </div>
   );
 }

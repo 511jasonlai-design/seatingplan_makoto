@@ -22,76 +22,29 @@ export function FloorPlan({ tables, seats, times = [], overId, selectedId, mode 
     TableConfig[]
   >;
   const interactive = mode === "screen";
+  const card = (table: TableConfig) => (
+    <TableCard
+      key={table.id}
+      table={table}
+      seats={seats}
+      times={times}
+      overId={overId ?? null}
+      selectedId={selectedId ?? null}
+      interactive={interactive}
+      onPointerDown={onPointerDown}
+    />
+  );
+  const topTables = mode === "print" ? [...grouped.top, ...grouped.extra] : grouped.top;
   return (
     <div className={mode === "print" ? "floor print-floor" : "floor"}>
       <div className="floor-body">
-        {grouped.left.length > 0 && (
-          <div className="floor-left">
-            {grouped.left.map((table) => (
-              <TableCard
-                key={table.id}
-                table={table}
-                seats={seats}
-                times={times}
-                overId={overId ?? null}
-                selectedId={selectedId ?? null}
-                interactive={interactive}
-                onPointerDown={onPointerDown}
-              />
-            ))}
-          </div>
-        )}
+        {grouped.left.length > 0 && <div className="floor-left">{grouped.left.map(card)}</div>}
         <div className="floor-right">
-          {grouped.top.length > 0 && (
-            <div className="floor-row">
-              {grouped.top.map((table) => (
-                <TableCard
-                  key={table.id}
-                  table={table}
-                  seats={seats}
-                  times={times}
-                  overId={overId ?? null}
-                  selectedId={selectedId ?? null}
-                  interactive={interactive}
-                  onPointerDown={onPointerDown}
-                />
-              ))}
-            </div>
-          )}
-          {grouped.bottom.length > 0 && (
-            <div className="floor-row">
-              {grouped.bottom.map((table) => (
-                <TableCard
-                  key={table.id}
-                  table={table}
-                  seats={seats}
-                  times={times}
-                  overId={overId ?? null}
-                  selectedId={selectedId ?? null}
-                  interactive={interactive}
-                  onPointerDown={onPointerDown}
-                />
-              ))}
-            </div>
-          )}
+          {topTables.length > 0 && <div className="floor-row">{topTables.map(card)}</div>}
+          {grouped.bottom.length > 0 && <div className="floor-row">{grouped.bottom.map(card)}</div>}
         </div>
       </div>
-      {grouped.extra.length > 0 && (
-        <div className="floor-extra">
-          {grouped.extra.map((table) => (
-            <TableCard
-              key={table.id}
-              table={table}
-              seats={seats}
-              times={times}
-              overId={overId ?? null}
-              selectedId={selectedId ?? null}
-              interactive={interactive}
-              onPointerDown={onPointerDown}
-            />
-          ))}
-        </div>
-      )}
+      {mode !== "print" && grouped.extra.length > 0 && <div className="floor-extra">{grouped.extra.map(card)}</div>}
     </div>
   );
 }
@@ -118,7 +71,7 @@ function TableCard({
       <h3 className="table-cap">{table.label}</h3>
       <div
         className="table-grid"
-        style={{ gridTemplateColumns: `repeat(${table.cols}, ${interactive ? "88px" : "18mm"})` }}
+        style={{ gridTemplateColumns: `repeat(${table.cols}, ${interactive ? "88px" : "15mm"})` }}
       >
         {table.seats.map((seat) => {
           const key = seatKey(table.id, seat);

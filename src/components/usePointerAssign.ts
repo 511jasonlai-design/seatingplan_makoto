@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { nearestPlacementDrop } from "@/lib/drop-target";
 import type { DragPerson } from "@/lib/types";
 
 export type Ghost = { person: DragPerson; x: number; y: number };
@@ -38,8 +39,13 @@ export function usePointerAssign(
 
     function at(x: number, y: number) {
       const el = document.elementFromPoint(x, y);
+      const direct = el?.closest("[data-drop]")?.getAttribute("data-drop") ?? null;
+      const rects = [...document.querySelectorAll<HTMLElement>("[data-drop]")].map((node) => {
+        const box = node.getBoundingClientRect();
+        return { id: node.dataset.drop ?? "", left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+      });
       return {
-        dropId: el?.closest("[data-drop]")?.getAttribute("data-drop") ?? null,
+        dropId: direct ?? nearestPlacementDrop(x, y, rects),
         personId: el?.closest("[data-person-id]")?.getAttribute("data-person-id") ?? null,
       };
     }
@@ -74,6 +80,7 @@ export function usePointerAssign(
       const placed = person?.drag?.kind === "placed";
       if (dragging && person) {
         if (hit.dropId) onAssignRef.current(person, hit.dropId);
+        else if (placed) onAssignRef.current(person, "pool");
         choose(placed || hit.dropId ? null : person);
       } else if (placed && person) {
         onOpenRef.current?.(person);
