@@ -480,25 +480,32 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .print-tools { max-width: 210mm; margin: 0 auto; padding: 12px; }
 .print-sheet {
   width: 210mm;
+  min-height: 297mm;
   margin: 0 auto 16px;
   background: white;
   color: black;
-  padding: 8mm;
+  padding: 6mm;
   border: 1px solid #bbb;
 }
-.print-head { display: flex; gap: 12px; align-items: baseline; border-bottom: 2px solid black; margin-bottom: 4mm; }
-.print-head h1 { font-size: 16pt; }
-.print-head p { margin: 0; font-size: 14pt; }
-.sample-mark { margin-left: auto; border: 1px solid black; padding: 0 6px; }
-.print-slot { break-inside: avoid; margin-bottom: 5mm; padding-bottom: 3mm; border-bottom: 1px solid black; }
-.print-slot-head, .print-foot { display: flex; flex-wrap: wrap; gap: 8px; font-size: 9pt; }
-.print-areas { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1mm; margin-top: 2mm; }
-.print-area { border: 1px solid black; min-height: 16mm; padding: 1mm; font-size: 8pt; display: flex; flex-direction: column; }
-.print-floor .seat { min-height: 9mm; padding-top: 3mm; }
-.print-floor .seat-name { font-size: 7.5pt; }
-.print-floor .seat-time { font-size: 6pt; }
+.print-head { display: flex; gap: 8px; align-items: baseline; border-bottom: 1.5px solid black; margin-bottom: 2mm; }
+.print-head h1 { font-size: 12pt; margin: 0; }
+.print-head p { margin: 0; font-size: 10pt; }
+.sample-mark { margin-left: auto; border: 1px solid black; padding: 0 6px; font-size: 9pt; }
+.print-slot { break-inside: avoid; margin-bottom: 2mm; padding-bottom: 1.5mm; border-bottom: 1px solid black; }
+.print-slot-head, .print-foot { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 7.5pt; line-height: 1.25; }
+.print-areas { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.8mm; margin-top: 1mm; }
+.print-area { border: 1px solid black; min-height: 0; padding: 0.6mm 1mm; font-size: 7pt; line-height: 1.2; display: flex; flex-direction: column; }
+.print-special { gap: 0.8mm; margin-top: 1mm; }
+.print-floor { gap: 1.5mm; }
+.print-floor .floor-body, .print-floor .floor-left, .print-floor .floor-right, .print-floor .floor-row, .print-floor .floor-extra { gap: 1.5mm; }
+.print-floor .table-card { border-width: 1px; }
+.print-floor .seat { min-height: 6.2mm; padding: 2.2mm 1px 0.4mm; }
+.print-floor .seat-no { font-size: 6pt; top: 0; }
+.print-floor .seat-name { font-size: 7pt; line-height: 1.15; }
+.print-floor .seat-time { font-size: 5.5pt; }
+.print-floor .seat-chip { padding: 0; }
 .print-floor .seat-chip.short { background: #fff0dd; }
-.print-floor .table-cap { font-size: 8pt; }
+.print-floor .table-cap { font-size: 7pt; padding: 0 4px; }
 
 @media (max-width: 980px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
@@ -508,8 +515,10 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
   .nav-inner { padding-right: 8px; }
 }
 @media print {
+  @page { size: A4 portrait; margin: 6mm; }
   .nav, .no-print { display: none !important; }
   body, .print-page { background: white; }
-  .print-sheet { border: 0; width: auto; margin: 0; padding: 0; }
+  .print-sheet { border: 0; width: auto; min-height: 0; margin: 0; padding: 0; break-after: page; }
+  .print-sheet:last-child { break-after: auto; }
   .print-slot { break-inside: avoid; }
 }
