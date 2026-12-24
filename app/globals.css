@@ -213,12 +213,34 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
   gap: 16px;
   align-items: flex-start;
 }
+.board-top {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
 .duty-line {
-  margin: 0 0 8px;
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  flex: 1 1 220px;
+}
+.slot-duties {
+  display: grid;
+  gap: 6px;
+  min-width: min(100%, 280px);
   padding: 8px 10px;
   background: var(--card);
   border: 1px solid var(--line);
 }
+.slot-duty { display: grid; grid-template-columns: 5.5rem 1fr; gap: 4px 8px; align-items: center; }
+.slot-duty select { min-height: 36px; }
+.slot-duty-people { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; }
+.slot-duty-person { display: inline-flex; align-items: center; border: 1px solid var(--line); padding: 0 2px 0 8px; background: var(--staff); }
+.print-duties { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
 .duty-line span {
   display: inline-block;
   margin-right: 8px;

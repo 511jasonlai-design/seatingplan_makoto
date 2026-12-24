@@ -7,6 +7,7 @@ import { ApiError, api } from "@/lib/client";
 import { addIsoDays, formatJaDate, formatJaTime, isIsoDate, todayTokyo, weekdayLabels, weekdayMon1 } from "@/lib/dates";
 import { newId, personLabel } from "@/lib/people";
 import { isFullSpan, slotTimes, spanLabel } from "@/lib/quarter";
+import { DUTY_ROLES, dutyLabel, dutyRoleOf, emptyDuties } from "@/lib/duties";
 import { isSpecialAreaId, regularAreas, specialAreasOf } from "@/lib/special-areas";
 import {
   addTemporaryToSlots,
@@ -20,6 +21,7 @@ import {
 import {
   applySpanEdit,
   areaLabel,
+  assignDuty,
   assignPerson,
   attendanceWork,
   clone,
@@ -33,6 +35,7 @@ import {
   placedAttendance,
   previewSpan,
   remapQuarter,
+  removeDuty,
   removePersonEntirely,
   removeSpanAt,
   setAttendance,
@@ -47,6 +50,7 @@ import {
 } from "@/lib/slot-ops";
 import type {
   DragPerson,
+  DutyRole,
   PersonRef,
   PersonRow,
   PlaceTarget,
@@ -737,15 +741,28 @@ export function BoardApp() {
           <li>置いた名前を押すと、開始・終了や、途中から別の席・作業場所へ移す時刻を変えられます。席から別の席へドラッグすると、移動先が入った状態で開きます。</li>
           <li>人がその時間ずっと入っている席へ、まだどこにもいない人を重ねると入れ替わります。出勤一覧へ戻すと、その予定が外れます。</li>
           <li>まだ保存していない時間の出勤は、その曜日のスケジュールが初期値です。職員の当番は前の時間から写ります。座席ごと写すには「前の時間をコピー」です。</li>
+          <li>右上の受入・サポート・送迎は職員だけを選べます。ここに入った職員は、その時間にほかの席・作業・担当へ置けません。外すとまた配置できます。</li>
         </ul>
       </details>
 
       <div className="workspace">
         <div className="main-col">
-          <p className="duty-line">
-            <span>当番</span>
-            {slot.staffOnDuty.length === 0 ? "未選択" : slot.staffOnDuty.map((person) => person.name).join("、")}
-          </p>
+          <div className="board-top">
+            <p className="duty-line">
+              <span>当番</span>
+              {slot.staffOnDuty.length === 0 ? "未選択" : slot.staffOnDuty.map((person) => person.name).join("、")}
+            </p>
+            <SlotDuties
+              slot={slot}
+              staff={[...staff.map(rowToRef), ...slot.staffOnDuty.filter((person) => !staff.some((item) => item.id === person.id))]}
+              onAdd={(role, person) => {
+                const result = assignDuty(slot, role, person);
+                if (result.error) setNotice(result.error);
+                else replaceSlot(result.slot, true);
+              }}
+              onRemove={(role, id) => replaceSlot(removeDuty(slot, role, id), true)}
+            />
+          </div>
           <div className="notes">
             {slot.notes.map((note) => (
               <label key={note.id} className="note-field">
@@ -1096,7 +1113,7 @@ export function BoardApp() {
                   person={person}
                   selected={selected?.id === person.id}
                   onPointerDown={bind}
-                  extra={locationLabel(slot, person.id, settings.tables, times)}
+                  extra={dutyRoleOf(slot, person.id) ? dutyLabel(dutyRoleOf(slot, person.id)!) : locationLabel(slot, person.id, settings.tables, times)}
                   onRemove={person.id.startsWith("once") ? () => replaceSlot(removePersonEntirely(slot, person.id), true) : undefined}
                   removeLabel="削除"
                 />
@@ -1217,6 +1234,58 @@ export function BoardApp() {
         />
       )}
     </div>
+  );
+}
+
+function SlotDuties({
+  slot,
+  staff,
+  onAdd,
+  onRemove,
+}: {
+  slot: SlotState;
+  staff: PersonRef[];
+  onAdd: (role: DutyRole, person: PersonRef) => void;
+  onRemove: (role: DutyRole, id: string) => void;
+}) {
+  const duties = slot.duties ?? emptyDuties();
+  const taken = new Set([...duties.reception, ...duties.support, ...duties.transport].map((person) => person.id));
+  return (
+    <section className="slot-duties" aria-label="受入・サポート・送迎">
+      {DUTY_ROLES.map((role) => {
+        const choices = staff.filter((person) => person.kind === "staff" && !taken.has(person.id));
+        return (
+          <div key={role.id} className="slot-duty">
+            <strong>{role.label}</strong>
+            <select
+              aria-label={`${role.label}の職員`}
+              value=""
+              onChange={(event) => {
+                const person = staff.find((item) => item.id === event.target.value);
+                if (person) onAdd(role.id, person);
+              }}
+            >
+              <option value="">職員を選ぶ</option>
+              {choices.map((person) => (
+                <option key={person.id} value={person.id}>
+                  {person.name}
+                </option>
+              ))}
+            </select>
+            <div className="slot-duty-people">
+              {duties[role.id].map((person) => (
+                <span key={person.id} className="slot-duty-person">
+                  {person.name}
+                  <button type="button" className="icon-btn" aria-label={`${person.name}を${role.label}から外す`} onClick={() => onRemove(role.id, person.id)}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
