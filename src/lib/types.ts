@@ -74,7 +74,10 @@ export type WorkArea = {
 export type SideNote = {
   id: string;
   label: string;
+  // Leftover free text that is not a staff selection. Kept for old records.
   value: string;
+  // Staff chosen for this memo row. Missing on records saved before the dropdown.
+  staff?: PersonRef[];
 };
 
 // Half-open intervals in 15-minute units from the beginning of the slot.
