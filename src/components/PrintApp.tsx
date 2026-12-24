@@ -102,16 +102,6 @@ export function PrintApp() {
                 ))}
               </div>
               <FloorPlan tables={settings.tables} seats={slot.seats} times={slotTimes(item.label)} mode="print" />
-              <div className="print-special">
-                {specialAreasOf(slot.areas).map((area) => (
-                  <div key={area.id} className={`print-area print-special-box print-${area.id}`}>
-                    <b>{area.name}</b>
-                    {area.tanto && <span>担当 {area.tanto}</span>}
-                    <span>{area.people.map((person) => personLabel(person)).join("、")}</span>
-                    {area.staff.length > 0 && <span>職員 {area.staff.map((person) => person.name).join("、")}</span>}
-                  </div>
-                ))}
-              </div>
               <div className="print-areas">
                 {regularAreas(slot.areas).map((area) => (
                   <div key={area.id} className="print-area">
@@ -121,6 +111,28 @@ export function PrintApp() {
                     {area.staff.length > 0 && <span>職員 {area.staff.map((person) => person.name).join("、")}</span>}
                   </div>
                 ))}
+              </div>
+              <div className="print-special">
+                {specialAreasOf(slot.areas).map((area) => {
+                  const times = slotTimes(item.label);
+                  const rows = [...area.people, ...area.staff];
+                  const start = rows.length ? Math.min(...rows.map((person) => person.start)) : 0;
+                  const end = rows.length ? Math.max(...rows.map((person) => person.end)) : slot.quarterCount;
+                  const activityTime = times[start] && times[end] ? `${times[start]}〜${times[end]}` : "";
+                  const personTime = (person: { name: string; number: number | null; start: number; end: number }) => {
+                    const span = times[person.start] && times[person.end] ? ` ${times[person.start]}〜${times[person.end]}` : "";
+                    return `${personLabel(person)}${span}`;
+                  };
+                  return (
+                    <div key={area.id} className={`print-area print-special-box print-${area.id}`}>
+                      <b>{area.name}</b>
+                      {activityTime && <span>{activityTime}</span>}
+                      {area.id !== "area-meeting" && area.tanto && <span>担当 {area.tanto}</span>}
+                      <span>{area.people.map((person) => personTime(person)).join("、")}</span>
+                      {area.staff.length > 0 && <span>職員 {area.staff.map((person) => personTime(person)).join("、")}</span>}
+                    </div>
+                  );
+                })}
               </div>
               <div className="print-foot">
                 <span>相談: {slot.consultation.map((person) => personLabel(person)).join("、") || "—"}</span>

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultSettings } from "./defaults";
-import { alignSlot, emptySlot, materializeSlots, timedPerson } from "./slot-ops";
+import { alignSlot, assignPerson, emptySlot, materializeSlots, movePerson, removeSpanAt, setAttendance, timedPerson } from "./slot-ops";
 import { ensureSpecialAreas, isSpecialAreaId, SPECIAL_AREAS } from "./special-areas";
 import { validateSettings, validateSlots } from "./validate";
+import type { PersonRef } from "./types";
 
 const settings = defaultSettings();
 
@@ -46,4 +47,35 @@ test("保存と再読込でも特別欄が残り、設定からも消えない",
   assert.ok(cleaned.areas.some((area) => area.id === "area-monitoring"));
   const aligned = alignSlot({ areas: [] }, settings, 4);
   assert.equal(aligned.areas.filter((area) => isSpecialAreaId(area.id)).length, 2);
+});
+
+test("座席にいる人も同じ時間にモニタリングへ置け、片方を外してももう片方は残る", () => {
+  const user: PersonRef = { id: "a", name: "山田 太郎", number: 1, kind: "user" };
+  let slot = setAttendance(emptySlot(settings), [user]);
+  slot = movePerson(slot, user, { type: "seat", key: "A:1" });
+  const added = assignPerson(slot, user, { type: "area-people", areaId: "area-monitoring" }, settings.tables);
+  assert.equal(added.error, "");
+  slot = added.slot;
+  assert.equal(slot.seats["A:1"][0]?.id, "a");
+  assert.equal(slot.areas.find((area) => area.id === "area-monitoring")?.people[0]?.id, "a");
+  const saved = validateSlots({ t0900: slot }, settings).t0900;
+  assert.equal(saved.seats["A:1"][0]?.id, "a");
+  assert.equal(saved.areas.find((area) => area.id === "area-monitoring")?.people[0]?.id, "a");
+  const withoutSeat = removeSpanAt(saved, "a", { type: "seat", key: "A:1" }, 0);
+  assert.equal(withoutSeat.seats["A:1"].length, 0);
+  assert.equal(withoutSeat.areas.find((area) => area.id === "area-monitoring")?.people[0]?.id, "a");
+  const withoutMonitoring = removeSpanAt(saved, "a", { type: "area-people", areaId: "area-monitoring" }, 0);
+  assert.equal(withoutMonitoring.seats["A:1"][0]?.id, "a");
+  assert.equal(withoutMonitoring.areas.find((area) => area.id === "area-monitoring")?.people.length, 0);
+});
+
+test("会議は座席と同じ時間に重ねられず、担当データは読み込める", () => {
+  const user: PersonRef = { id: "a", name: "山田 太郎", number: 1, kind: "user" };
+  let slot = setAttendance(emptySlot(settings), [user]);
+  slot = movePerson(slot, user, { type: "seat", key: "A:1" });
+  const meeting = assignPerson(slot, user, { type: "area-people", areaId: "area-meeting" }, settings.tables);
+  assert.match(meeting.error, /空いている枠がありません|同じ時間/);
+  slot.areas.find((area) => area.id === "area-meeting")!.tanto = "青木 直樹";
+  const loaded = alignSlot(slot, settings, 4);
+  assert.equal(loaded.areas.find((area) => area.id === "area-meeting")?.tanto, "青木 直樹");
 });

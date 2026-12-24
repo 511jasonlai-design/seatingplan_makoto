@@ -175,6 +175,22 @@ export function BoardApp() {
           if (next !== current) replaceSlot(next, true);
           return;
         }
+        const monitoringDrop =
+          (to.type === "area-people" || to.type === "area-staff") &&
+          to.areaId === "area-monitoring" &&
+          !(
+            (person.drag.place.type === "area-people" || person.drag.place.type === "area-staff") &&
+            person.drag.place.areaId === "area-monitoring"
+          );
+        if (monitoringDrop) {
+          const result = assignPerson(current, person, to, currentSettings.tables);
+          if (result.error) {
+            setNotice(result.error);
+            return;
+          }
+          if (result.slot !== current) replaceSlot(result.slot, true);
+          return;
+        }
         openPlaced(person, dropId);
         return;
       }
@@ -794,28 +810,6 @@ export function BoardApp() {
             />
           </div>
 
-          <div className="special-areas">
-            {fixedAreas.map((area) => (
-              <SpecialAreaBox
-                key={area.id}
-                area={area}
-                overId={overId}
-                selectedId={selected?.id ?? null}
-                times={times}
-                count={slot.quarterCount}
-                temporaryIds={temporarySet}
-                markedTemporary={markedTemporary}
-                onPointerDown={bind}
-                onTanto={(tanto) =>
-                  patchSlot((draft) => {
-                    const found = draft.areas.find((item) => item.id === area.id);
-                    if (found) found.tanto = tanto;
-                  })
-                }
-              />
-            ))}
-          </div>
-
           <div className="areas">
             {workAreas.map((area, index) => (
               <AreaCard
@@ -897,6 +891,28 @@ export function BoardApp() {
             >
               作業場所を追加
             </button>
+          </div>
+
+          <div className="special-areas">
+            {fixedAreas.map((area) => (
+              <SpecialAreaBox
+                key={area.id}
+                area={area}
+                overId={overId}
+                selectedId={selected?.id ?? null}
+                times={times}
+                count={slot.quarterCount}
+                temporaryIds={temporarySet}
+                markedTemporary={markedTemporary}
+                onPointerDown={bind}
+                onTanto={(tanto) =>
+                  patchSlot((draft) => {
+                    const found = draft.areas.find((item) => item.id === area.id);
+                    if (found) found.tanto = tanto;
+                  })
+                }
+              />
+            ))}
           </div>
 
           <div className="bins">
@@ -1219,6 +1235,18 @@ function shortLabel(person: TimedPerson, count: number, times: string[]) {
   return spanLabel(times, person.start, person.end) || undefined;
 }
 
+function alwaysTimeLabel(person: TimedPerson, times: string[]) {
+  return spanLabel(times, person.start, person.end) || undefined;
+}
+
+function activityTimeLabel(area: WorkArea, times: string[], count: number) {
+  const rows = [...area.people, ...area.staff];
+  if (rows.length === 0) return spanLabel(times, 0, count);
+  const start = Math.min(...rows.map((person) => person.start));
+  const end = Math.max(...rows.map((person) => person.end));
+  return spanLabel(times, start, end);
+}
+
 function placeId(place: PlaceTarget): string {
   if (place.type === "seat") return `seat:${place.key}`;
   if (place.type === "consult") return "consult";
@@ -1328,20 +1356,25 @@ function SpecialAreaBox({
   const peopleId = `area-people:${area.id}`;
   const staffId = `area-staff:${area.id}`;
   const tantoId = `tanto:${area.id}`;
+  const showTanto = area.id !== "area-meeting";
+  const activityTime = activityTimeLabel(area, times, count);
   return (
     <article className={`special-box special-${area.id}`} aria-label={area.name}>
       <h3>{area.name}</h3>
+      {activityTime && <p className="special-time">{activityTime}</p>}
       <p className="muted">固定の場所です。名前の変更・移動・削除はできません。</p>
-      <label className="tanto">
-        担当
-        <input
-          data-drop={tantoId}
-          className={overId === tantoId ? "over" : ""}
-          value={area.tanto}
-          maxLength={200}
-          onChange={(event) => onTanto(event.target.value)}
-        />
-      </label>
+      {showTanto && (
+        <label className="tanto">
+          担当
+          <input
+            data-drop={tantoId}
+            className={overId === tantoId ? "over" : ""}
+            value={area.tanto}
+            maxLength={200}
+            onChange={(event) => onTanto(event.target.value)}
+          />
+        </label>
+      )}
       <div className={overId === peopleId ? "people-zone over" : "people-zone"} data-drop={peopleId}>
         {area.people.map((person) => (
           <PersonChip
@@ -1351,7 +1384,7 @@ function SpecialAreaBox({
             temporary={markedTemporary(person)}
             onPointerDown={onPointerDown}
             drag={{ kind: "placed", place: { type: "area-people", areaId: area.id }, start: person.start, end: person.end }}
-            extra={shortLabel(person, count, times)}
+            extra={alwaysTimeLabel(person, times)}
           />
         ))}
         {area.people.length === 0 && <span className="muted">利用者をドロップ</span>}
@@ -1365,7 +1398,7 @@ function SpecialAreaBox({
             selected={selectedId === person.id}
             onPointerDown={onPointerDown}
             drag={{ kind: "placed", place: { type: "area-staff", areaId: area.id }, start: person.start, end: person.end }}
-            extra={shortLabel(person, count, times)}
+            extra={alwaysTimeLabel(person, times)}
           />
         ))}
       </div>

@@ -5,12 +5,23 @@ export const SPECIAL_AREAS: AreaTemplate[] = [
   { id: "area-meeting", name: "内部の個別支援計画作成会議" },
 ];
 
+export const MONITORING_AREA_ID = "area-monitoring";
+export const MEETING_AREA_ID = "area-meeting";
+
 const SPECIAL_IDS = new Set(SPECIAL_AREAS.map((area) => area.id));
 const SPECIAL_BY_ID = new Map(SPECIAL_AREAS.map((area) => [area.id, area]));
 const SPECIAL_BY_NAME = new Map(SPECIAL_AREAS.map((area) => [area.name, area]));
 
 export function isSpecialAreaId(id: string): boolean {
   return SPECIAL_IDS.has(id);
+}
+
+export function isMonitoringAreaId(id: string): boolean {
+  return id === MONITORING_AREA_ID;
+}
+
+export function isMonitoringPlace(place: string): boolean {
+  return place === `area-people:${MONITORING_AREA_ID}` || place === `area-staff:${MONITORING_AREA_ID}`;
 }
 
 export function specialAreaName(id: string): string {

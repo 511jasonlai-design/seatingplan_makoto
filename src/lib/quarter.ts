@@ -66,6 +66,10 @@ export type SpanBooking = {
   label: string;
 };
 
+function isMonitoringBooking(place: string) {
+  return place === "area-people:area-monitoring" || place === "area-staff:area-monitoring";
+}
+
 export function spanConflict(rows: SpanBooking[], count: number): string {
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
@@ -75,7 +79,9 @@ export function spanConflict(rows: SpanBooking[], count: number): string {
     for (const other of rows.slice(0, i)) {
       if (!(row.start < other.end && other.start < row.end)) continue;
       if (row.place === other.place && row.exclusive) return `${row.label}はその時間に別の予定があります。`;
-      if (row.personId === other.personId) return "この人は同じ時間に別の予定があります。";
+      if (row.personId === other.personId && isMonitoringBooking(row.place) === isMonitoringBooking(other.place)) {
+        return "この人は同じ時間に別の予定があります。";
+      }
     }
   }
   return "";

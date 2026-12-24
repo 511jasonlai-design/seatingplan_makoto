@@ -1,5 +1,5 @@
 import { coverage, firstSharedGap, isFullSpan, quarterCountFor, spanConflict, spanLabel, type SpanBooking } from "./quarter";
-import { ensureSlotSpecialAreas, ensureSpecialAreas } from "./special-areas";
+import { ensureSlotSpecialAreas, ensureSpecialAreas, isMonitoringAreaId, isSpecialAreaId, MONITORING_AREA_ID } from "./special-areas";
 import type {
   PersonRef,
   PlaceTarget,
@@ -158,10 +158,16 @@ function samePlace(current: Placement | null, to: Placement): boolean {
   return true;
 }
 
-function takeOut(slot: SlotState, id: string): Placement | null {
+function inMonitoring(slot: SlotState, id: string): boolean {
+  const area = areaById(slot, MONITORING_AREA_ID);
+  return Boolean(area && (area.people.some((person) => person.id === id) || area.staff.some((person) => person.id === id)));
+}
+
+function takeOut(slot: SlotState, id: string, keepMonitoring = false): Placement | null {
   const where = locate(slot, id);
   for (const key of Object.keys(slot.seats)) slot.seats[key] = withoutId(slot.seats[key], id);
   for (const area of slot.areas) {
+    if (keepMonitoring && isMonitoringAreaId(area.id)) continue;
     area.people = withoutId(area.people, id);
     area.staff = withoutId(area.staff, id);
   }
@@ -238,7 +244,12 @@ export function movePerson(slot: SlotState, person: PersonRef, to: Placement): S
   }
 
   const current = locate(slot, person.id);
-  if (samePlace(current, target)) return slot;
+  if ((target.type === "area-people" || target.type === "area-staff") && isMonitoringAreaId(target.areaId) && inMonitoring(slot, person.id)) {
+    return slot;
+  }
+  if (samePlace(current, target) && !((target.type === "area-people" || target.type === "area-staff") && isMonitoringAreaId(target.areaId))) {
+    return slot;
+  }
 
   if (target.type === "tanto") {
     const area = areaById(slot, target.areaId);
@@ -258,7 +269,8 @@ export function movePerson(slot: SlotState, person: PersonRef, to: Placement): S
   }
 
   const next = clone(slot);
-  const from = takeOut(next, person.id);
+  const monitoringTarget = (target.type === "area-people" || target.type === "area-staff") && isMonitoringAreaId(target.areaId);
+  const from = monitoringTarget ? locate(next, person.id) : takeOut(next, person.id, target.type !== "pool" && target.type !== "duty" && target.type !== "absent");
 
   if (target.type === "pool" || target.type === "duty") {
     if (person.kind === "staff") {
@@ -281,7 +293,7 @@ export function movePerson(slot: SlotState, person: PersonRef, to: Placement): S
   if (target.type === "seat") {
     const remaining = next.seats[target.key].filter((row) => row.id !== person.id);
     if (remaining.length === 1 && isFullSpan(remaining[0].start, remaining[0].end, next.quarterCount)) {
-      takeOut(next, remaining[0].id);
+      takeOut(next, remaining[0].id, true);
       parkOccupant(next, remaining[0], from);
     }
     next.seats[target.key] = [timedPerson(person, next.quarterCount)];
@@ -356,14 +368,21 @@ function bookingsOf(slot: SlotState, tables: TableConfig[] = []): SpanBooking[] 
   return rows;
 }
 
-export function personSpans(slot: SlotState, id: string): TimedPerson[] {
+export function personSpans(slot: SlotState, id: string, scope: "all" | "chart" | "monitoring" = "all"): TimedPerson[] {
   const rows: TimedPerson[] = [];
-  for (const people of Object.values(slot.seats)) for (const person of people) if (person.id === id) rows.push(person);
+  if (scope !== "monitoring") {
+    for (const people of Object.values(slot.seats)) for (const person of people) if (person.id === id) rows.push(person);
+  }
   for (const area of slot.areas) {
+    const monitoring = isMonitoringAreaId(area.id);
+    if (scope === "chart" && monitoring) continue;
+    if (scope === "monitoring" && !monitoring) continue;
     for (const person of area.people) if (person.id === id) rows.push(person);
     for (const person of area.staff) if (person.id === id) rows.push(person);
   }
-  for (const person of slot.consultation) if (person.id === id) rows.push(person);
+  if (scope !== "monitoring") {
+    for (const person of slot.consultation) if (person.id === id) rows.push(person);
+  }
   return rows;
 }
 
@@ -407,7 +426,8 @@ export function assignPerson(
   const place = asTarget(to, person);
   if (!place) return { slot, error: "" };
   const count = slot.quarterCount;
-  const spans = personSpans(slot, person.id);
+  const monitoring = (place.type === "area-people" || place.type === "area-staff") && isMonitoringAreaId(place.areaId);
+  const spans = personSpans(slot, person.id, monitoring ? "monitoring" : "chart");
   const empty = coverage(spans, count) === "none";
   if (place.type === "seat") {
     if (!(place.key in slot.seats)) return { slot, error: "座席が見つかりません。" };
@@ -420,6 +440,12 @@ export function assignPerson(
   }
   if ((place.type === "area-people" || place.type === "area-staff") && !areaById(slot, place.areaId)) {
     return { slot, error: "作業場所が見つかりません。" };
+  }
+  if (monitoring) {
+    if (empty) return addSpan(slot, person, place, 0, count, tables);
+    const gap = firstSharedGap([], spans, count);
+    if (gap.start >= gap.end) return { slot, error: "その時間に空いている枠がありません。" };
+    return addSpan(slot, person, place, gap.start, gap.end, tables);
   }
   if (empty) return { slot: movePerson(slot, person, place), error: "" };
   const gap = firstSharedGap([], spans, count);
@@ -719,6 +745,10 @@ export function slotHasPlacements(slot: SlotState): boolean {
   return false;
 }
 
+function isSpecialAreaLabel(id: string) {
+  return isSpecialAreaId(id);
+}
+
 function withSpan(label: string, person: TimedPerson, times: string[] | undefined, count: number): string {
   if (!times || isFullSpan(person.start, person.end, count)) return label;
   const span = spanLabel(times, person.start, person.end);
@@ -736,9 +766,17 @@ export function locationLabel(slot: SlotState, personId: string, tables: TableCo
     }
   }
   for (const area of slot.areas) {
-    for (const person of area.people) if (person.id === personId) parts.push(withSpan(areaLabel(area), person, times, slot.quarterCount));
+    for (const person of area.people) {
+      if (person.id !== personId) continue;
+      const label = areaLabel(area);
+      const span = times.length ? spanLabel(times, person.start, person.end) : "";
+      parts.push(isSpecialAreaLabel(area.id) && span ? `${label} ${span}` : withSpan(label, person, times, slot.quarterCount));
+    }
     for (const person of area.staff) {
-      if (person.id === personId) parts.push(withSpan(`${areaLabel(area)}（職員）`, person, times, slot.quarterCount));
+      if (person.id !== personId) continue;
+      const label = `${areaLabel(area)}（職員）`;
+      const span = times.length ? spanLabel(times, person.start, person.end) : "";
+      parts.push(isSpecialAreaLabel(area.id) && span ? `${label} ${span}` : withSpan(label, person, times, slot.quarterCount));
     }
   }
   for (const person of slot.consultation) {
