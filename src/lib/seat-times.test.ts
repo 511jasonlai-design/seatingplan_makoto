@@ -121,8 +121,6 @@ test("旧形式の座席と timed を新しい配列形式へ読み替える", (
     attendance: people,
     seats: { "A:1": people[0], "B:7": null },
     areas: emptySlot(settings).areas.map((area) => ({ ...area, people: [], staff: [] })),
-    consultation: [],
-    absent: [],
     staffOnDuty: [],
     notes: emptySlot(settings).notes,
     memo: "",

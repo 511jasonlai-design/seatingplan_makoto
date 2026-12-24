@@ -55,7 +55,6 @@ export function staffHasOtherWork(slot: SlotState, id: string): boolean {
     if (area.people.some((person) => person.id === id) || area.staff.some((person) => person.id === id)) return true;
     if (area.tanto.includes(slot.staffOnDuty.find((person) => person.id === id)?.name ?? "\u0000")) return true;
   }
-  if (slot.consultation.some((person) => person.id === id)) return true;
   return false;
 }
 

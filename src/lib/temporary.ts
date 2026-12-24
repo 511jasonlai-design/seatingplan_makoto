@@ -47,7 +47,6 @@ export function applyTemporaryToSlot(slot: SlotState, people: PersonRef[]): Slot
   let changed = false;
   for (const person of people) {
     if (attendance.some((row) => row.id === person.id)) continue;
-    if (slot.absent.some((row) => row.id === person.id)) continue;
     attendance.push({ ...person });
     changed = true;
   }
@@ -93,11 +92,10 @@ export function addTemporaryToSlots(
   const next: Record<string, SlotState> = {};
   for (const [id, slot] of Object.entries(slots)) {
     const attendance = [...slot.attendance];
-    const absent = slot.absent.filter((person) => !people.some((row) => row.id === person.id));
     for (const person of people) {
       if (!attendance.some((row) => row.id === person.id)) attendance.push({ ...person });
     }
-    next[id] = { ...slot, attendance, absent };
+    next[id] = { ...slot, attendance };
   }
   return next;
 }
@@ -109,8 +107,6 @@ export function removeTemporaryFromSlot(slot: SlotState, id: string): SlotState 
   return {
     ...slot,
     attendance: drop(slot.attendance),
-    absent: drop(slot.absent),
-    consultation: drop(slot.consultation),
     seats,
     areas: slot.areas.map((area) => ({
       ...area,

@@ -220,21 +220,17 @@ test("dropping on an occupied seat from the list returns the occupant", () => {
   assert.deepEqual(unplacedAttendance(slot).map((item) => item.id), ["a"]);
 });
 
-test("work area, consultation, and absence are exclusive", () => {
+test("unchecking attendance clears work placements without creating another placement", () => {
   let slot = emptySlot(settings, null);
   const a = person("a", "山田 太郎", "user", 1);
   slot.attendance = [a];
   slot = movePerson(slot, a, { type: "area-people", areaId: "area-momo-work" });
   assert.equal(locate(slot, "a")?.type, "area-people");
-  slot = movePerson(slot, a, { type: "consult" });
+  slot = setAttendance(slot, []);
   assert.equal(slot.areas.find((area) => area.id === "area-momo-work")?.people.length, 0);
-  assert.equal(slot.consultation.length, 1);
-  slot = movePerson(slot, a, { type: "absent" });
-  assert.equal(slot.consultation.length, 0);
   assert.equal(slot.attendance.length, 0);
-  assert.equal(slot.absent[0]?.id, "a");
-  slot = movePerson(slot, a, { type: "pool" });
-  assert.equal(slot.absent.length, 0);
+  slot = setAttendance(slot, [a]);
+  assert.equal(locate(slot, "a"), null);
   assert.equal(slot.attendance[0]?.id, "a");
 });
 

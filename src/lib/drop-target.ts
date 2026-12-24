@@ -8,7 +8,7 @@ export type DropRect = {
   bottom: number;
 };
 
-const PLACEMENT_DROP = /^(seat:|area-people:|area-staff:|tanto:|consult$|absent$)/;
+const PLACEMENT_DROP = /^(seat:|area-people:|area-staff:|tanto:)/;
 
 export function isPlacementDrop(id: string): boolean {
   return PLACEMENT_DROP.test(id);

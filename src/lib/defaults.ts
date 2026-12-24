@@ -44,11 +44,9 @@ export const defaultWorks: WorkTemplate[] = [
 ];
 
 export const defaultNotes: NoteTemplate[] = [
-  { id: "note-support", label: "支援担当" },
   { id: "note-transport", label: "送迎" },
   { id: "note-office", label: "事務" },
   { id: "note-break", label: "休憩" },
-  { id: "note-key", label: "鍵当番" },
 ];
 
 export function defaultSettings(): Settings {

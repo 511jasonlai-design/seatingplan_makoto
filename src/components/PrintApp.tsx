@@ -7,6 +7,7 @@ import { ApiError, api } from "@/lib/client";
 import { formatJaDate, isIsoDate, todayTokyo, weekdayMon1 } from "@/lib/dates";
 import { personLabel } from "@/lib/people";
 import { areaLabel, dailyWorkers, printError, slotsForDay } from "@/lib/slot-ops";
+import { resolveDailyDuties, type DailyDuties } from "@/lib/daily-duties";
 import { DUTY_ROLES, emptyDuties } from "@/lib/duties";
 import { displayNoteLabel, hydrateSlotsNotes, noteDisplayText, noteHasContent } from "@/lib/note-text";
 import { regularAreas, specialAreasOf } from "@/lib/special-areas";
@@ -25,6 +26,7 @@ export function PrintApp() {
   const { id: locationId, name: locationName, ready } = useLocation();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [slots, setSlots] = useState<Record<string, SlotState>>({});
+  const [daily, setDaily] = useState<DailyDuties | null>(null);
   const [sample, setSample] = useState(false);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [message, setMessage] = useState("");
@@ -35,7 +37,7 @@ export function PrintApp() {
     setStatus("loading");
     void Promise.all([
       api<{ settings: Settings }>("/api/settings"),
-      api<{ slots: Record<string, unknown>; sample: boolean; version: number; temporary?: string[] }>(`/api/days/${date}`),
+      api<{ slots: Record<string, unknown>; sample: boolean; version: number; dailyDuties?: DailyDuties; temporary?: string[] }>(`/api/days/${date}`),
       api<{ people: PersonRow[] }>("/api/roster"),
       api<{ schedule: ScheduleData }>("/api/schedule"),
     ])
@@ -56,6 +58,7 @@ export function PrintApp() {
             temporaryPeople(dayRes.temporary ?? [], people, scheduledUserIds(scheduleRes.schedule, weekday)),
           ),
         );
+        setDaily(resolveDailyDuties(dayRes, settingsRes.settings, rosterRes.people));
         setSample(dayRes.sample);
         setStatus("ready");
       })
@@ -69,7 +72,7 @@ export function PrintApp() {
     };
   }, [date, locationId, ready]);
 
-  if (status === "loading" || !settings) {
+  if (status === "loading" || !settings || !daily) {
     if (status === "error") return <p className="error-box">{message}</p>;
     return <p className="loading">読み込んでいます…</p>;
   }
@@ -96,6 +99,10 @@ export function PrintApp() {
           <header className="print-head">
             <h1>{settings.facilityName}</h1>
             <p>{locationName} {formatJaDate(date)}</p>
+            <div className="print-daily">
+              <span>支援担当　{daily.support.name}</span>
+              <span>鍵当番　{daily.key.name}</span>
+            </div>
             <strong>施設外就労（当日）{total}人</strong>
             {sample && <strong className="sample-mark">見本</strong>}
           </header>
@@ -166,8 +173,6 @@ export function PrintApp() {
                   })}
                 </div>
                 <div className="print-foot">
-                  <span>相談: {slot.consultation.map((person) => personLabel(person)).join("、") || "—"}</span>
-                  <span>欠席: {slot.absent.map((person) => personLabel(person)).join("、") || "—"}</span>
                   {slot.memo.trim() && <span>メモ: {slot.memo}</span>}
                 </div>
               </section>

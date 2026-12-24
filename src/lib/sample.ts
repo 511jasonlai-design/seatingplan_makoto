@@ -75,12 +75,10 @@ export function readDaySlots(data: Record<string, unknown>, version: number): Re
 
 export function buildSampleSlots(settings: Settings): { today: Record<string, SlotState>; yesterday: Record<string, SlotState> } {
   const present = sampleUserRows.filter((item) => item.number !== 16).map((item) => user(item.number));
-  const absent = [user(16)];
   const duty = [staff(0), staff(1), staff(2), staff(3)];
 
   const morning = emptySlot(settings, null);
   morning.attendance = present;
-  morning.absent = absent;
   morning.staffOnDuty = duty;
   put(morning, "A", 1, user(1));
   put(morning, "A", 6, user(2));
@@ -97,8 +95,6 @@ export function buildSampleSlots(settings: Settings): { today: Record<string, Sl
   momo.staff = [full(morning, staff(0))];
   area(morning, "area-sunray-work").people = [full(morning, user(10))];
   area(morning, "area-sunray-work").tanto = "石川 真由";
-  morning.consultation = [full(morning, user(15))];
-  note(morning, "note-support", "青木 直樹");
   note(morning, "note-transport", "8時台あり");
   morning.memo = "見本の配置です。氏名は架空です。実名は名簿画面から取り込んでください。";
 
@@ -117,16 +113,12 @@ export function buildSampleSlots(settings: Settings): { today: Record<string, Sl
   area(mid, "area-momo-support").people = [full(mid, user(8))];
   area(mid, "area-momo-work").people = [full(mid, user(10))];
   area(mid, "area-sunray-work").people = [full(mid, user(13))];
-  mid.consultation = [full(mid, user(15))];
-  mid.absent = absent;
   mid.attendance = present;
   note(mid, "note-transport", "片道1名");
-  note(mid, "note-support", "石川 真由");
   mid.memo = "作業場所の名前は、この時間だけ変えられます。";
 
   const yesterday = emptySlot(settings, null);
   yesterday.attendance = present.slice(0, 12);
-  yesterday.absent = [user(13), user(14), user(15), user(16)];
   yesterday.staffOnDuty = [staff(0), staff(4), staff(5)];
   put(yesterday, "A", 1, user(1));
   put(yesterday, "A", 6, user(2));
@@ -135,7 +127,6 @@ export function buildSampleSlots(settings: Settings): { today: Record<string, Sl
   put(yesterday, "E", 19, user(5));
   area(yesterday, "area-tsurusaki").people = [full(yesterday, user(6)), full(yesterday, user(7))];
   area(yesterday, "area-tsurusaki").tanto = "橋本 圭";
-  note(yesterday, "note-key", "小川 彩");
   yesterday.memo = "見本（前日）です。";
 
   return {

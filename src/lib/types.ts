@@ -49,6 +49,7 @@ export type NoteTemplate = {
 
 export type Settings = {
   facilityName: string;
+  managerStaffId?: string;
   slots: SlotConfig[];
   tables: TableConfig[];
   areas: AreaTemplate[];
@@ -100,8 +101,6 @@ export type SlotState = {
   // Legacy table-level work, carried onto seats when seatWorks is absent.
   tableWorks?: Record<string, string>;
   areas: WorkArea[];
-  consultation: TimedPerson[];
-  absent: PersonRef[];
   staffOnDuty: PersonRef[];
   duties: SlotDuties;
   notes: SideNote[];
@@ -112,8 +111,7 @@ export type SlotState = {
 export type PlaceTarget =
   | { type: "seat"; key: string }
   | { type: "area-people"; areaId: string }
-  | { type: "area-staff"; areaId: string }
-  | { type: "consult" };
+  | { type: "area-staff"; areaId: string };
 
 export type DragInfo =
   | { kind: "list" }
@@ -136,8 +134,6 @@ export type Placement =
   | { type: "seat"; key: string }
   | { type: "area-people"; areaId: string }
   | { type: "area-staff"; areaId: string }
-  | { type: "consult" }
-  | { type: "absent" }
   | { type: "tanto"; areaId: string };
 
 export type DataSpace = "production" | "preview";
