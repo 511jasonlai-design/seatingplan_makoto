@@ -1,3 +1,4 @@
+import { isDailyLabel } from "./daily-duties";
 import { coverage, firstSharedGap, isFullSpan, quarterCountFor, spanConflict, spanLabel, type SpanBooking } from "./quarter";
 import { readSeatWorks } from "./seat-work";
 import { dutyBlockMessage, emptyDuties, readDuties } from "./duties";
@@ -134,14 +135,11 @@ export function locate(slot: SlotState, id: string): Placement | null {
     if (area.people.some((person) => person.id === id)) return { type: "area-people", areaId: area.id };
     if (area.staff.some((person) => person.id === id)) return { type: "area-staff", areaId: area.id };
   }
-  if (slot.consultation.some((person) => person.id === id)) return { type: "consult" };
-  if (slot.absent.some((person) => person.id === id)) return { type: "absent" };
   return null;
 }
 
 function placeList(slot: SlotState, place: PlaceTarget): TimedPerson[] | null {
   if (place.type === "seat") return slot.seats[place.key] ?? null;
-  if (place.type === "consult") return slot.consultation;
   const area = areaById(slot, place.areaId);
   if (!area) return null;
   return place.type === "area-people" ? area.people : area.staff;
@@ -174,8 +172,6 @@ function takeOut(slot: SlotState, id: string, keepMonitoring = false): Placement
     area.people = withoutId(area.people, id);
     area.staff = withoutId(area.staff, id);
   }
-  slot.consultation = withoutId(slot.consultation, id);
-  slot.absent = withoutId(slot.absent, id);
   return where;
 }
 
@@ -187,7 +183,6 @@ function removeSpan(slot: SlotState, id: string, place: PlaceTarget, start: numb
 }
 
 function ensureActive(slot: SlotState, person: PersonRef): void {
-  slot.absent = withoutId(slot.absent, person.id);
   if (person.kind === "staff") {
     slot.attendance = withoutId(slot.attendance, person.id);
     pushUnique(slot.staffOnDuty, person);
@@ -219,27 +214,14 @@ function parkOccupant(slot: SlotState, occupant: PersonRef, from: Placement | nu
     ensureActive(slot, occupant);
     return;
   }
-  if (from?.type === "consult") {
-    pushTimed(slot.consultation, occupant, count);
-    ensureActive(slot, occupant);
-    return;
-  }
-  if (from?.type === "absent") {
-    slot.attendance = withoutId(slot.attendance, occupant.id);
-    slot.staffOnDuty = withoutId(slot.staffOnDuty, occupant.id);
-    pushUnique(slot.absent, occupant);
-    return;
-  }
   if (occupant.kind === "staff") pushUnique(slot.staffOnDuty, occupant);
   else {
-    slot.absent = withoutId(slot.absent, occupant.id);
     pushUnique(slot.attendance, occupant);
   }
 }
 
 export function movePerson(slot: SlotState, person: PersonRef, to: Placement): SlotState {
   if (to.type === "duty" && person.kind !== "staff") return slot;
-  if (to.type === "absent" && person.kind === "staff") return slot;
   if (person.kind === "staff" && to.type !== "pool" && to.type !== "duty" && dutyBlockMessage(slot, person)) return slot;
 
   let target = to;
@@ -274,23 +256,15 @@ export function movePerson(slot: SlotState, person: PersonRef, to: Placement): S
 
   const next = clone(slot);
   const monitoringTarget = (target.type === "area-people" || target.type === "area-staff") && isMonitoringAreaId(target.areaId);
-  const from = monitoringTarget ? locate(next, person.id) : takeOut(next, person.id, target.type !== "pool" && target.type !== "duty" && target.type !== "absent");
+  const from = monitoringTarget ? locate(next, person.id) : takeOut(next, person.id, target.type !== "pool" && target.type !== "duty");
 
   if (target.type === "pool" || target.type === "duty") {
     if (person.kind === "staff") {
       next.attendance = withoutId(next.attendance, person.id);
       pushUnique(next.staffOnDuty, person);
     } else {
-      next.absent = withoutId(next.absent, person.id);
       pushUnique(next.attendance, person);
     }
-    return next;
-  }
-
-  if (target.type === "absent") {
-    next.attendance = withoutId(next.attendance, person.id);
-    next.staffOnDuty = withoutId(next.staffOnDuty, person.id);
-    pushUnique(next.absent, person);
     return next;
   }
 
@@ -301,12 +275,6 @@ export function movePerson(slot: SlotState, person: PersonRef, to: Placement): S
       parkOccupant(next, remaining[0], from);
     }
     next.seats[target.key] = [timedPerson(person, next.quarterCount)];
-    ensureActive(next, person);
-    return next;
-  }
-
-  if (target.type === "consult") {
-    pushTimed(next.consultation, person, next.quarterCount);
     ensureActive(next, person);
     return next;
   }
@@ -359,16 +327,6 @@ function bookingsOf(slot: SlotState, tables: TableConfig[] = []): SpanBooking[] 
       });
     }
   }
-  for (const person of slot.consultation) {
-    rows.push({
-      personId: person.id,
-      place: "consult",
-      exclusive: false,
-      start: person.start,
-      end: person.end,
-      label: "相談",
-    });
-  }
   return rows;
 }
 
@@ -384,9 +342,6 @@ export function personSpans(slot: SlotState, id: string, scope: "all" | "chart" 
     for (const person of area.people) if (person.id === id) rows.push(person);
     for (const person of area.staff) if (person.id === id) rows.push(person);
   }
-  if (scope !== "monitoring") {
-    for (const person of slot.consultation) if (person.id === id) rows.push(person);
-  }
   return rows;
 }
 
@@ -396,7 +351,6 @@ export function placementCoverage(slot: SlotState, id: string) {
 
 function asTarget(to: Placement, person: PersonRef): PlaceTarget | null {
   if (to.type === "seat") return { type: "seat", key: to.key };
-  if (to.type === "consult") return { type: "consult" };
   if (to.type === "area-people") return { type: "area-people", areaId: to.areaId };
   if (to.type === "area-staff") {
     return person.kind === "staff" ? { type: "area-staff", areaId: to.areaId } : { type: "area-people", areaId: to.areaId };
@@ -423,12 +377,11 @@ export function assignPerson(
   tables: TableConfig[] = [],
 ): { slot: SlotState; error: string } {
   if (to.type === "duty" && person.kind !== "staff") return { slot, error: "" };
-  if (to.type === "absent" && person.kind === "staff") return { slot, error: "" };
   if (person.kind === "staff" && to.type !== "pool" && to.type !== "duty") {
     const blocked = dutyBlockMessage(slot, person);
     if (blocked) return { slot, error: blocked };
   }
-  if (to.type === "pool" || to.type === "duty" || to.type === "absent" || to.type === "tanto") {
+  if (to.type === "pool" || to.type === "duty" || to.type === "tanto") {
     const next = movePerson(slot, person, to);
     if (to.type === "tanto" && next === slot && dutyBlockMessage(slot, person)) {
       return { slot, error: dutyBlockMessage(slot, person) };
@@ -468,7 +421,6 @@ export function assignPerson(
 export function sameTarget(a: PlaceTarget | null | undefined, b: PlaceTarget | null | undefined): boolean {
   if (!a || !b || a.type !== b.type) return false;
   if (a.type === "seat" && b.type === "seat") return a.key === b.key;
-  if (a.type === "consult" && b.type === "consult") return true;
   if ((a.type === "area-people" || a.type === "area-staff") && (b.type === "area-people" || b.type === "area-staff")) {
     return a.areaId === b.areaId;
   }
@@ -534,7 +486,6 @@ export function seatCaption(key: string, tables: TableConfig[]): string {
 
 export function placeCaption(place: PlaceTarget, slot: SlotState, tables: TableConfig[]): string {
   if (place.type === "seat") return seatCaption(place.key, tables);
-  if (place.type === "consult") return "相談";
   const area = areaById(slot, place.areaId);
   const label = area ? areaLabel(area) : "作業場所";
   return place.type === "area-staff" ? `${label}（職員）` : label;
@@ -554,7 +505,6 @@ export function remapQuarter(slot: SlotState, count: number): SlotState {
     area.people = clip(area.people);
     area.staff = clip(area.staff);
   }
-  next.consultation = clip(next.consultation);
   return next;
 }
 
@@ -617,8 +567,6 @@ export function emptySlot(settings: Settings, previous?: SlotState | null, quart
       people: [],
       staff: [],
     })),
-    consultation: [],
-    absent: [],
     staffOnDuty: previous ? clone(previous.staffOnDuty) : [],
     duties: emptyDuties(),
     notes: noteSource.map((note) => ({ id: note.id, label: note.label, value: "", staff: [] })),
@@ -632,12 +580,10 @@ export function alignSlot(raw: Partial<SlotState> | null | undefined, settings: 
   const base = emptySlot(settings, null, quarterCount);
   if (!raw) return base;
   if (Array.isArray(raw.attendance)) base.attendance = raw.attendance;
-  if (Array.isArray(raw.absent)) base.absent = raw.absent;
   if (Array.isArray(raw.staffOnDuty)) base.staffOnDuty = raw.staffOnDuty;
   base.duties = readDuties(raw.duties);
   if (typeof raw.memo === "string") base.memo = raw.memo;
-  if (Array.isArray(raw.notes)) base.notes = raw.notes;
-  base.consultation = readTimed(raw.consultation, quarterCount);
+  if (Array.isArray(raw.notes)) base.notes = raw.notes.filter((note) => !isDailyLabel(note.label));
   if (Array.isArray(raw.areas)) {
     base.areas = ensureSpecialAreas(
       raw.areas.map((area) => ({
@@ -726,8 +672,6 @@ export function setAttendance(slot: SlotState, people: PersonRef[]): SlotState {
   next.attendance = people.map((person) => asPerson(person));
   for (const key of Object.keys(next.seats)) next.seats[key] = refreshTimed(next.seats[key], byId, "user");
   for (const area of next.areas) area.people = refreshTimed(area.people, byId, "user");
-  next.consultation = refreshTimed(next.consultation, byId, "user");
-  next.absent = next.absent.filter((person) => !byId.has(person.id));
   return next;
 }
 
@@ -740,7 +684,6 @@ export function setStaffOnDuty(slot: SlotState, people: PersonRef[]): SlotState 
     area.staff = refreshTimed(area.staff, byId, "staff");
     area.people = refreshTimed(area.people, byId, "staff");
   }
-  next.consultation = refreshTimed(next.consultation, byId, "staff");
   const duties = next.duties ?? emptyDuties();
   next.duties = {
     reception: duties.reception.filter((person) => byId.has(person.id)).map((person) => asPerson(byId.get(person.id)!)),
@@ -782,7 +725,7 @@ function staffBusy(slot: SlotState, person: PersonRef) {
   if (slot.areas.some((area) => area.people.some((row) => row.id === person.id) || area.staff.some((row) => row.id === person.id) || area.tanto.includes(person.name))) {
     return true;
   }
-  return slot.consultation.some((row) => row.id === person.id);
+  return false;
 }
 
 export function removePersonEntirely(slot: SlotState, id: string): SlotState {
@@ -794,14 +737,11 @@ export function removePersonEntirely(slot: SlotState, id: string): SlotState {
   next.duties.reception = withoutId(next.duties.reception, id);
   next.duties.support = withoutId(next.duties.support, id);
   next.duties.transport = withoutId(next.duties.transport, id);
-  next.absent = withoutId(next.absent, id);
-  next.consultation = withoutId(next.consultation, id);
   return next;
 }
 
 export function slotHasPlacements(slot: SlotState): boolean {
   if (slot.memo.trim()) return true;
-  if (slot.consultation.length > 0 || slot.absent.length > 0) return true;
   if (Object.values(slot.seats).some((people) => people.length > 0)) return true;
   if (slot.areas.some((area) => area.people.length > 0 || area.staff.length > 0 || area.tanto.trim())) return true;
   if (slot.notes.some((note) => noteHasContent(note))) return true;
@@ -842,11 +782,7 @@ export function locationLabel(slot: SlotState, personId: string, tables: TableCo
       parts.push(isSpecialAreaLabel(area.id) && span ? `${label} ${span}` : withSpan(label, person, times, slot.quarterCount));
     }
   }
-  for (const person of slot.consultation) {
-    if (person.id === personId) parts.push(withSpan("相談", person, times, slot.quarterCount));
-  }
   if (parts.length > 0) return parts.join("、");
-  if (slot.absent.some((person) => person.id === personId)) return "欠席";
   return "未配置";
 }
 
@@ -865,8 +801,6 @@ export function placedAttendance(slot: SlotState): PersonRef[] {
 export function parseDropId(id: string): Placement | null {
   if (id === "pool") return { type: "pool" };
   if (id === "duty") return { type: "duty" };
-  if (id === "consult") return { type: "consult" };
-  if (id === "absent") return { type: "absent" };
   const sep = id.indexOf(":");
   if (sep <= 0) return null;
   const kind = id.slice(0, sep);
@@ -883,7 +817,6 @@ export function parsePlaceId(id: string): PlaceTarget | null {
   const drop = parseDropId(id);
   if (!drop) return null;
   if (drop.type === "seat") return { type: "seat", key: drop.key };
-  if (drop.type === "consult") return { type: "consult" };
   if (drop.type === "area-people") return { type: "area-people", areaId: drop.areaId };
   if (drop.type === "area-staff") return { type: "area-staff", areaId: drop.areaId };
   return null;

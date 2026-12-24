@@ -1,3 +1,4 @@
+import { resolveDailyDuties, retiredFields, type DailyDuties } from "./daily-duties";
 import { sql, withTransaction, type Query } from "./db";
 import { isIsoDate } from "./dates";
 import { allowBurst, MAX_DAY_RECORDS, MAX_PEOPLE } from "./limits";
@@ -11,7 +12,7 @@ import { materializeSlots } from "./slot-ops";
 import { emptySchedule, normalizeSchedule } from "./schedule";
 import type { SheetPayload } from "./sheet-types";
 import type { DataSpace, PersonRow, ScheduleData, Settings } from "./types";
-import { ValidationError, cleanName, validateSettings, validateSlots, validateTemporary } from "./validate";
+import { ValidationError, cleanName, validateDailyDuties, validateSettings, validateSlots, validateTemporary } from "./validate";
 
 type PersonDb = {
   id: string;
@@ -61,6 +62,13 @@ export async function saveSettings(
   const current = await loadSettings(space, location);
   const next = validateSettings(input);
   next.demo = current.settings.demo;
+  if (!Object.hasOwn(asRecord(input), "managerStaffId")) next.managerStaffId = current.settings.managerStaffId;
+  if (next.managerStaffId && next.managerStaffId !== current.settings.managerStaffId) {
+    const roster = await listPeople(space, location);
+    if (!roster.some((p) => p.active && p.kind === "staff" && p.id === next.managerStaffId)) {
+      throw new ValidationError("管理者はこの拠点の職員から選んでください");
+    }
+  }
   const payload = JSON.stringify(next);
   const rows = await sql<{ version: unknown }>(
     `update app_settings set data = $1::jsonb, version = version + 1, updated_at = now()
@@ -281,6 +289,7 @@ export async function getDay(space: DataSpace, location: LocationId, date: strin
   sample: boolean;
   slots: Record<string, unknown>;
   temporary: string[];
+  dailyDuties?: DailyDuties;
   updatedAt: string | null;
 }> {
   if (!isIsoDate(date)) throw new ValidationError("日付が正しくありません");
@@ -298,6 +307,7 @@ export async function getDay(space: DataSpace, location: LocationId, date: strin
     version: asNumber(rows[0].version),
     sample: data.sample === true,
     slots,
+    dailyDuties: data.dailyDuties as DailyDuties | undefined,
     temporary: Array.isArray(data.temporary) ? validateTemporary(data.temporary) : [],
     updatedAt: rows[0].updated_at,
   };
@@ -311,6 +321,7 @@ export async function saveDay(
   version: number,
   force: boolean,
   temporaryInput?: unknown,
+  dailyDutiesInput?: unknown,
 ): Promise<{ version: number } | { conflict: true }> {
   if (!isIsoDate(date)) throw new ValidationError("日付が正しくありません");
   const { settings } = await loadSettings(space, location);
@@ -320,7 +331,9 @@ export async function saveDay(
   );
   const data = asRecord(existing[0]?.data);
   const sample = data.sample === true;
-  const previous = existing.length ? materializeSlots(readDaySlots(data, asNumber(existing[0].version)), settings) : undefined;
+  const savedVersion = asNumber(existing[0]?.version);
+  const storedSlots = readDaySlots(data, savedVersion);
+  const previous = existing.length ? materializeSlots(storedSlots, settings) : undefined;
   const roster = await listPeople(space, location);
   const staff = roster
     .filter((person) => person.kind === "staff")
@@ -328,7 +341,12 @@ export async function saveDay(
   const slots = validateSlots(slotsInput, settings, previous, staff);
   const allowed = new Set(roster.filter((person) => person.kind === "user" && person.active).map((person) => person.id));
   const temporary = validateTemporary(temporaryInput === undefined ? data.temporary ?? [] : temporaryInput, allowed);
-  const payload = JSON.stringify({ sample, slots, temporary });
+  const priorDuties = resolveDailyDuties({
+    sample, version: savedVersion, slots: storedSlots, dailyDuties: data.dailyDuties as DailyDuties | undefined,
+  }, settings, roster);
+  const dailyDuties = validateDailyDuties(dailyDutiesInput, priorDuties, settings, roster);
+  const retired = data.retired ?? retiredFields(storedSlots);
+  const payload = JSON.stringify({ sample, slots, temporary, dailyDuties, retired });
   if (existing.length === 0) {
     if (!allowBurst(`day:${space}:${location}`, 30, 60_000)) {
       throw new ValidationError("新しい日付の保存が続いています。少し待ってからもう一度お試しください");

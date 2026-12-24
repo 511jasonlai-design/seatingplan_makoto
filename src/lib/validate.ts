@@ -1,3 +1,4 @@
+import { UNASSIGNED_KEY, dutyOptions, isDailyLabel, type DailyDuties } from "./daily-duties";
 import { defaultSettings } from "./defaults";
 import { quarterCountFor, spanConflict } from "./quarter";
 import { ensureSettingsAreas, ensureSpecialAreas, isSpecialAreaId, specialAreaName } from "./special-areas";
@@ -11,6 +12,7 @@ import type {
   AreaTemplate,
   NoteTemplate,
   PersonRef,
+  PersonRow,
   Settings,
   SlotConfig,
   SlotState,
@@ -152,7 +154,9 @@ export function validateSettings(value: unknown): Settings {
   const areas = ensureSettingsAreas(namedList<AreaTemplate>(row.areas, "作業場所", 40, (id, name) => ({ id, name })));
   const works = readWorks(row.works);
   const notes = namedList<NoteTemplate>(row.notes, "メモ欄", 20, (id, name) => ({ id, label: name }), "label");
-  return { facilityName, slots, tables, areas, works, notes, demo: false };
+  const managerStaffId = cleanId(row.managerStaffId);
+  if (row.managerStaffId && !managerStaffId) throw new ValidationError("管理者を職員から選んでください");
+  return { facilityName, managerStaffId, slots, tables, areas, works, notes: notes.filter((n) => !isDailyLabel(n.label)), demo: false };
 }
 
 function readWorks(value: unknown): WorkTemplate[] {
@@ -211,8 +215,6 @@ function validateSlot(value: unknown, settings: Settings, slotId: string, staff:
   const row = value as Record<string, unknown>;
   const count = quarterCountFor(settings.slots.find((item) => item.id === slotId)?.label ?? "");
   const attendance = personList(row.attendance ?? [], "出勤", 300);
-  const consultation = timedList(row.consultation ?? [], "相談", 80, count);
-  const absent = personList(row.absent ?? [], "欠席", 300);
   const staffOnDuty = personList(row.staffOnDuty ?? [], "職員", 80);
   const duties = readDuties(row.duties);
   if (row.duties != null) {
@@ -300,8 +302,6 @@ function validateSlot(value: unknown, settings: Settings, slotId: string, staff:
       seats,
       seatWorks,
       areas: ensureSpecialAreas(areas),
-      consultation,
-      absent,
       staffOnDuty,
       duties,
       notes,
@@ -332,9 +332,6 @@ function validateSlot(value: unknown, settings: Settings, slotId: string, staff:
       bookings.push({ personId: person.id, place: `area-staff:${area.id}`, exclusive: false, start: person.start, end: person.end, label: `${areaLabel(area)}（職員）` });
     }
   }
-  for (const person of slot.consultation) {
-    bookings.push({ personId: person.id, place: "consult", exclusive: false, start: person.start, end: person.end, label: "相談" });
-  }
   const conflict = spanConflict(bookings, slot.quarterCount);
   if (conflict) throw new ValidationError(conflict);
   const dutyIssue = dutyConflict(slot);
@@ -357,4 +354,19 @@ export function settingsForMigration(value: unknown): Settings {
   } catch {
     return defaultSettings();
   }
+}
+
+export function validateDailyDuties(input: unknown, previous: DailyDuties, settings: Settings, roster: PersonRow[]): DailyDuties {
+  if (input === undefined) return previous;
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new ValidationError("担当者の形式が正しくありません");
+  const options = dutyOptions(roster, settings.managerStaffId);
+  function select(role: keyof DailyDuties) {
+    const id = (input as Record<string, unknown>)[role];
+    if (role === "key" && id === UNASSIGNED_KEY.id) return UNASSIGNED_KEY;
+    if (id === previous[role].id) return previous[role];
+    const selected = options.find((p) => p.id === id);
+    if (!selected) throw new ValidationError("この拠点の職員から担当者を1人選んでください");
+    return selected;
+  }
+  return { support: select("support"), key: select("key") };
 }

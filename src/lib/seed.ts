@@ -111,6 +111,7 @@ function isDemo(data: unknown): boolean {
 function copyLayout(data: unknown): Record<string, unknown> {
   const source = typeof data === "string" ? data : JSON.stringify(data ?? {});
   const record = JSON.parse(source) as Record<string, unknown>;
+  delete record.managerStaffId;
   record.demo = false;
   return record;
 }

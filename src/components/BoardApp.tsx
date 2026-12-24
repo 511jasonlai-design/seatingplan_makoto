@@ -7,6 +7,7 @@ import { ApiError, api } from "@/lib/client";
 import { addIsoDays, formatJaDate, formatJaTime, isIsoDate, todayTokyo, weekdayLabels, weekdayMon1 } from "@/lib/dates";
 import { newId, personLabel } from "@/lib/people";
 import { isFullSpan, slotTimes, spanLabel } from "@/lib/quarter";
+import { DAILY_ROLES, UNASSIGNED_KEY, dutyOptions, isDailyLabel, resolveDailyDuties, type DailyDuties } from "@/lib/daily-duties";
 import { DUTY_ROLES, dutyLabel, dutyRoleOf, emptyDuties } from "@/lib/duties";
 import { assignSeatWorks, workIdFromChoice, type SeatWorkMap } from "@/lib/seat-work";
 import { displayNoteLabel, hydrateSlotsNotes, noteStaff } from "@/lib/note-text";
@@ -77,6 +78,7 @@ type DayResponse = {
   sample: boolean;
   slots: Record<string, unknown>;
   temporary?: string[];
+  dailyDuties?: DailyDuties;
   updatedAt: string | null;
 };
 
@@ -103,6 +105,12 @@ export function BoardApp() {
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState("");
   const [picker, setPicker] = useState<null | "users" | "staff" | "temporary">(null);
+  const [daily, setDaily] = useState<DailyDuties | null>(null);
+  const dailyRef = useRef<DailyDuties | null>(null);
+  function updateDaily(next: DailyDuties) {
+    dailyRef.current = next;
+    setDaily(next);
+  }
   const [temporaryIds, setTemporaryIds] = useState<string[]>([]);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [guestName, setGuestName] = useState("");
@@ -140,7 +148,7 @@ export function BoardApp() {
   conflictRef.current = conflict;
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushing = useRef(false);
-  const undoRef = useRef<{ slots: Record<string, SlotState>; temporary: string[] }[]>([]);
+  const undoRef = useRef<{ slots: Record<string, SlotState>; temporary: string[]; daily: DailyDuties }[]>([]);
   const workUndoRef = useRef<{ slotId: string; seatWorks: SeatWorkMap }[]>([]);
   const temporaryRef = useRef(temporaryIds);
   temporaryRef.current = temporaryIds;
@@ -156,8 +164,7 @@ export function BoardApp() {
       (parsed.type === origin.place.type &&
         (parsed.type === "seat" && origin.place.type === "seat"
           ? parsed.key === origin.place.key
-          : parsed.type === "consult" ||
-            ((parsed.type === "area-people" || parsed.type === "area-staff") &&
+          : ((parsed.type === "area-people" || parsed.type === "area-staff") &&
               "areaId" in origin.place &&
               parsed.areaId === origin.place.areaId)));
     setEdit({
@@ -184,7 +191,7 @@ export function BoardApp() {
           replaceSlot(removeSpanAt(current, person.id, person.drag.place, person.drag.start), true);
           return;
         }
-        if (to.type === "absent" || to.type === "tanto") {
+        if (to.type === "tanto") {
           const next = movePerson(current, person, to);
           if (next !== current) replaceSlot(next, true);
           return;
@@ -251,6 +258,7 @@ export function BoardApp() {
         const nextTemporary = dayRes.temporary ?? [];
         temporaryRef.current = nextTemporary;
         const nextSlots = composeDay(dayRes.slots, date, settingsRes.settings, nextTemporary);
+        updateDaily(resolveDailyDuties(dayRes, settingsRes.settings, rosterRes.people));
         setSettings(settingsRes.settings);
         settingsRef.current = settingsRes.settings;
         setRoster(rosterRes.people);
@@ -310,7 +318,13 @@ export function BoardApp() {
       if (!currentSettings) return;
       void api<DayResponse>(`/api/days/${dateRef.current}`)
         .then((day) => {
-          if (dirtyRef.current || conflictRef.current || day.version === versionRef.current) return;
+          if (day.date !== dateRef.current || locationId !== locationRef.current || currentSettings !== settingsRef.current) return;
+          if (dirtyRef.current || conflictRef.current || day.version <= versionRef.current) return;
+          updateDaily(resolveDailyDuties(day, currentSettings, rosterRef.current));
+          undoRef.current = [];
+          setUndoCount(0);
+          workUndoRef.current = [];
+          setWorkUndoCount(0);
           const nextTemporary = day.temporary ?? [];
           temporaryRef.current = nextTemporary;
           const next = composeDay(day.slots, dateRef.current, currentSettings, nextTemporary);
@@ -355,6 +369,8 @@ export function BoardApp() {
     if (conflictRef.current && !force) return;
     if (!dirtyRef.current && !force) return;
     const snapshot = slotsRef.current;
+    const daily = dailyRef.current;
+    if (!daily) return;
     const ver = versionRef.current;
     const day = dateRef.current;
     const loc = editLocation.current;
@@ -363,7 +379,10 @@ export function BoardApp() {
     try {
       const saved = await api<{ version: number }>(`/api/days/${day}?location=${encodeURIComponent(loc)}`, {
         method: "PUT",
-        body: JSON.stringify({ slots: snapshot, version: ver, force, temporary: temporaryRef.current }),
+        body: JSON.stringify({
+          slots: snapshot, version: ver, force, temporary: temporaryRef.current,
+          dailyDuties: { support: daily.support.id, key: daily.key.id },
+        }),
       });
       if (dateRef.current !== day || locationRef.current !== loc) return;
       versionRef.current = saved.version;
@@ -376,6 +395,7 @@ export function BoardApp() {
         setSavedAt(formatJaTime());
       }
     } catch (error) {
+      if (dateRef.current !== day || locationRef.current !== loc) return;
       if (error instanceof ApiError && error.status === 409) {
         setEdit(null);
         setConflict(true);
@@ -383,6 +403,7 @@ export function BoardApp() {
         setSaveState("error");
         return;
       }
+      if (error instanceof ApiError) setNotice(error.message);
       setSaveState("error");
       return;
     } finally {
@@ -391,7 +412,8 @@ export function BoardApp() {
     if (dirtyRef.current && !conflictRef.current) void flush(false);
   }
 
-  function replaceDay(nextSlots: Record<string, SlotState>, nextTemporary: string[], recordUndo: boolean) {
+  function replaceDay(nextSlots: Record<string, SlotState>, nextTemporary: string[], recordUndo: boolean, nextDaily = dailyRef.current) {
+    if (!nextDaily || !dailyRef.current) return false;
     const current = slotsRef.current;
     const issue = workConflict(nextSlots, undefined, current);
     if (issue) {
@@ -399,12 +421,13 @@ export function BoardApp() {
       return false;
     }
     if (recordUndo) {
-      undoRef.current.push({ slots: clone(current), temporary: [...temporaryRef.current] });
+      undoRef.current.push({ slots: clone(current), temporary: [...temporaryRef.current], daily: dailyRef.current });
       if (undoRef.current.length > 30) undoRef.current.shift();
       setUndoCount(undoRef.current.length);
     }
     temporaryRef.current = nextTemporary;
     setTemporaryIds(nextTemporary);
+    updateDaily(nextDaily);
     setNotice(null);
     setSlots(nextSlots);
     scheduleSave(nextSlots);
@@ -413,7 +436,7 @@ export function BoardApp() {
 
   function replaceSlot(next: SlotState, recordUndo: boolean) {
     const id = slotIdRef.current;
-    if (!id) return false;
+    if (!id || !dailyRef.current) return false;
     const current = slotsRef.current;
     const updated = { ...current, [id]: next };
     const issue = workConflict(updated, id, current);
@@ -422,7 +445,7 @@ export function BoardApp() {
       return false;
     }
     if (recordUndo) {
-      undoRef.current.push({ slots: clone(current), temporary: [...temporaryRef.current] });
+      undoRef.current.push({ slots: clone(current), temporary: [...temporaryRef.current], daily: dailyRef.current });
       if (undoRef.current.length > 30) undoRef.current.shift();
       setUndoCount(undoRef.current.length);
     }
@@ -443,6 +466,19 @@ export function BoardApp() {
     }
     undoRef.current.pop();
     setUndoCount(undoRef.current.length);
+    // Never submit a retired staff ID or the legacy review marker as a new assignment.
+    const restored = { ...prev.daily };
+    const available = dutyOptions(roster, settings?.managerStaffId);
+    for (const role of DAILY_ROLES) {
+      const current = dailyRef.current?.[role.id];
+      const prior = restored[role.id];
+      if (role.id === "key" && prior.id === UNASSIGNED_KEY.id) continue;
+      if (current && current.id !== prior.id && !available.some((p) => p.id === prior.id)) {
+        restored[role.id] = current;
+        setNotice(`${role.label}は現在選べる職員から選び直してください。`);
+      }
+    }
+    updateDaily(restored);
     temporaryRef.current = prev.temporary;
     setTemporaryIds(prev.temporary);
     setSlots(prev.slots);
@@ -467,6 +503,10 @@ export function BoardApp() {
   function goDate(next: string) {
     void (async () => {
       await flush(false);
+      if (dirtyRef.current || flushing.current || conflictRef.current) {
+        setNotice("保存完了後にもう一度日付を変更してください。");
+        return;
+      }
       const query = new URLSearchParams();
       query.set("date", next);
       if (slotIdRef.current) query.set("slot", slotIdRef.current);
@@ -547,6 +587,8 @@ export function BoardApp() {
   async function reloadLatest() {
     if (!settings) return;
     const day = await api<DayResponse>(`/api/days/${date}`);
+    if (day.date !== dateRef.current || locationId !== locationRef.current) return;
+    updateDaily(resolveDailyDuties(day, settings, rosterRef.current));
     const nextTemporary = day.temporary ?? [];
     temporaryRef.current = nextTemporary;
     const next = composeDay(day.slots, date, settings, nextTemporary);
@@ -575,7 +617,7 @@ export function BoardApp() {
     await flush(true);
   }
 
-  if (status === "loading" || !settings || !slot || !slotId) {
+  if (status === "loading" || !settings || !slot || !slotId || !daily) {
     if (status === "error") {
       return (
         <div className="page">
@@ -595,6 +637,7 @@ export function BoardApp() {
     );
   }
 
+  const options = dutyOptions(roster, settings.managerStaffId);
   const users = roster.filter((person) => person.kind === "user" && person.active);
   const staff = roster.filter((person) => person.kind === "staff" && person.active);
   const unplaced = unplacedAttendance(slot).filter((person) => matches(person, filter));
@@ -746,6 +789,44 @@ export function BoardApp() {
         </div>
       </div>
 
+      <section className="daily-duties" aria-label="全時間帯共通の担当">
+        <strong>全時間帯共通</strong>
+        {DAILY_ROLES.map((role) => {
+          const selected = daily[role.id];
+          const canClear = role.id === "key";
+          const blank = canClear && selected.id === UNASSIGNED_KEY.id;
+          const missing = !blank && !options.some((p) => p.id === selected.id);
+          return (
+            <label key={role.id}>
+              {role.label}
+              <select
+                aria-label={role.label}
+                value={selected.id}
+                disabled={conflict}
+                onChange={(event) => {
+                  const id = event.target.value;
+                  const person = canClear && id === UNASSIGNED_KEY.id ? UNASSIGNED_KEY : options.find((p) => p.id === id);
+                  if (!person) return;
+                  const next = { ...daily, [role.id]: person };
+                  if (replaceDay({ ...slotsRef.current }, temporaryRef.current, true, next)) void flush(false);
+                }}
+              >
+                {canClear && <option value={UNASSIGNED_KEY.id} aria-label="未選択">{blank ? "" : "未選択"}</option>}
+                {missing && <option disabled value={selected.id}>{selected.name}</option>}
+                {options.map((person, index) => (
+                  <option key={person.id} value={person.id}>
+                    {person.id === selected.id ? selected.name : person.name}{index === 0 && person.id ? "（管理者）" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        })}
+        {DAILY_ROLES.some((role) => daily[role.id].id === "legacy:review") && (
+          <span role="status">以前のメモから特定できません。担当者を選んでください。</span>
+        )}
+      </section>
+
       <div className="slot-tabs" role="tablist" aria-label="時間帯">
         {settings.slots.map((item) => (
           <button
@@ -843,12 +924,16 @@ export function BoardApp() {
                 else replaceSlot(result.slot, true);
               }}
               onRemove={(role, id) => replaceSlot(removeDuty(slot, role, id), true)}
-              onNoteLabel={(id, label) =>
+              onNoteLabel={(id, label) => {
+                if (isDailyLabel(label)) {
+                  setNotice("支援担当と鍵当番は全時間帯共通の欄で設定してください。");
+                  return;
+                }
                 patchSlot((draft) => {
                   const found = draft.notes.find((item) => item.id === id);
                   if (found) found.label = label;
-                })
-              }
+                });
+              }}
               onNoteStaffAdd={(id, person) =>
                 patchSlot((draft) => {
                   const found = draft.notes.find((item) => item.id === id);
@@ -1006,34 +1091,6 @@ export function BoardApp() {
                 }
               />
             ))}
-          </div>
-
-          <div className="bins">
-            <section className={overId === "consult" ? "bin over" : "bin"} data-drop="consult">
-              <h3>相談</h3>
-              <div className="chip-row">
-                {slot.consultation.map((person) => (
-                  <PersonChip
-                    key={`${person.id}-${person.start}`}
-                    person={person}
-                    selected={selected?.id === person.id}
-                    onPointerDown={bind}
-                    drag={{ kind: "placed", place: { type: "consult" }, start: person.start, end: person.end }}
-                    extra={shortLabel(person, slot.quarterCount, times)}
-                  />
-                ))}
-                {slot.consultation.length === 0 && <span className="muted">ここにドロップ</span>}
-              </div>
-            </section>
-            <section className={overId === "absent" ? "bin absent over" : "bin absent"} data-drop="absent">
-              <h3>欠席</h3>
-              <div className="chip-row">
-                {slot.absent.map((person) => (
-                  <PersonChip key={person.id} person={person} selected={selected?.id === person.id} onPointerDown={bind} />
-                ))}
-                {slot.absent.length === 0 && <span className="muted">ここにドロップ</span>}
-              </div>
-            </section>
           </div>
 
           <label className="memo">
@@ -1235,11 +1292,10 @@ export function BoardApp() {
       {picker === "users" && (
         <PeoplePicker
           title="出勤する利用者"
-          note="チェックを外すと、その人の座席や作業場所も外れます。欠席の人は一覧に戻ります。"
+          note="チェックを外すと、その人の座席や作業場所も外れます。"
           people={[
             ...users.map(rowToRef),
             ...slot.attendance.filter((person) => person.kind === "guest"),
-            ...slot.absent.filter((person) => !users.some((item) => item.id === person.id)),
           ]}
           selectedIds={slot.attendance.map((person) => person.id)}
           onClose={() => setPicker(null)}
@@ -1502,7 +1558,6 @@ function activityTimeLabel(area: WorkArea, times: string[], count: number) {
 
 function placeId(place: PlaceTarget): string {
   if (place.type === "seat") return `seat:${place.key}`;
-  if (place.type === "consult") return "consult";
   return `${place.type}:${place.areaId}`;
 }
 
@@ -1524,7 +1579,6 @@ function moveOptions(slot: SlotState, settings: Settings, person: PersonRef, ori
       options.push({ id: `area-people:${area.id}`, label: areaLabel(area) });
     }
   }
-  if (origin.type !== "consult") options.push({ id: "consult", label: "相談" });
   return options;
 }
 

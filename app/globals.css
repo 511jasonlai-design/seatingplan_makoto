@@ -9,8 +9,6 @@
   --green-soft: #e7f3ea;
   --header: #243f38;
   --persimmon: #c24e24;
-  --consult: #e7eef8;
-  --absent: #f8e8e3;
   --staff: #e7eef2;
   --warn: #fff4df;
   --shadow: 0 1px 0 rgba(36, 31, 26, 0.08);
@@ -186,6 +184,28 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
   font-size: 0.78rem;
 }
 
+.daily-duties {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--green);
+}
+.daily-duties strong { color: var(--green); }
+.daily-duties label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.daily-duties select { width: 13em; max-width: 100%; font-weight: 400; }
+.daily-duties [role="status"] { color: var(--persimmon); }
+@media (max-width: 760px) {
+  .daily-duties { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+  .daily-duties strong, .daily-duties [role="status"] { grid-column: 1 / -1; }
+  .daily-duties label { flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+  .daily-duties select { width: 100%; }
+}
+
 .slot-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 10px 0; }
 .slot-tab {
   position: relative;
@@ -314,7 +334,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .span-preview p { margin: 4px 0; }
 .span-error { color: #8d2f2f; font-weight: 700; }
 .seat.staff { background: var(--staff); }
-.seat.over, .people-zone.over, .staff-zone.over, .bin.over, .dock-block.over, input.over {
+.seat.over, .people-zone.over, .staff-zone.over, .dock-block.over, input.over {
   outline: 3px solid var(--green);
   outline-offset: -3px;
   background: #d9efe2;
@@ -479,7 +499,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .chip.temporary { border-left-color: #b36b00; background: #fff4df; }
 .print-special { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm; margin-top: 2mm; }
 .print-special-box { background: #f7f7f7; }
-.area-card, .bin, .dock-block, .panel {
+.area-card, .dock-block, .panel {
   background: var(--card);
   border: 1px solid var(--line);
   padding: 10px;
@@ -522,9 +542,6 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .staff-zone { min-height: 48px; background: #f4f7f8; margin-top: 6px; }
 .zone-label { color: var(--muted); font-size: 0.85rem; }
 .add-area { min-height: 88px; }
-.bins { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
-.bin { background: var(--consult); }
-.bin.absent { background: var(--absent); }
 .memo { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; font-weight: 700; }
 .memo textarea { font-weight: 400; width: 100%; }
 
@@ -625,7 +642,8 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
   padding: 6mm;
   border: 1px solid #bbb;
 }
-.print-head { display: flex; gap: 8px; align-items: baseline; border-bottom: 1.5px solid black; margin-bottom: 2mm; }
+.print-daily { display: flex; flex-wrap: wrap; gap: 0 3mm; font-size: 9pt; overflow-wrap: anywhere; }
+.print-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; border-bottom: 1.5px solid black; margin-bottom: 2mm; }
 .print-head h1 { font-size: 12pt; margin: 0; }
 .print-head p { margin: 0; font-size: 10pt; }
 .sample-mark { margin-left: auto; border: 1px solid black; padding: 0 6px; font-size: 9pt; }
@@ -652,7 +670,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 @media (max-width: 980px) {
   .slot-duties { grid-template-columns: 1fr; width: 100%; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
-  .roster-grid, .bins { grid-template-columns: 1fr; }
+  .roster-grid { grid-template-columns: 1fr; }
   .dock { order: -1; position: sticky; top: 0; z-index: 5; max-height: 38vh; background: var(--paper); }
   .seat-work-open, .seat-work-undo { margin-left: 0; }
   .seat-work-bar .btn, .seat-work-controls .btn, .seat-work-display .btn { min-height: 44px; }

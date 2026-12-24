@@ -52,16 +52,16 @@ test("古いメモの自由記述は保存し直しても残る", () => {
 
 test("保存時に名簿の職員名をメモの選択へ移し、自由記述は消さない", () => {
   const slot = emptySlot(defaultSettings(), null);
-  const support = slot.notes.find((note) => note.id === "note-support");
+  const office = slot.notes.find((note) => note.id === "note-office");
   const transport = slot.notes.find((note) => note.id === "note-transport");
-  assert.ok(support && transport);
-  support.value = "青木 直樹";
+  assert.ok(office && transport);
+  office.value = "青木 直樹";
   transport.value = "8時台あり";
   const loaded = validateSlots({ t0900: slot }, defaultSettings(), undefined, roster);
-  const nextSupport = loaded.t0900.notes.find((note) => note.id === "note-support");
+  const nextOffice = loaded.t0900.notes.find((note) => note.id === "note-office");
   const nextTransport = loaded.t0900.notes.find((note) => note.id === "note-transport");
-  assert.deepEqual(nextSupport?.staff?.map((person) => person.id), ["s1"]);
-  assert.equal(nextSupport?.value, "");
+  assert.deepEqual(nextOffice?.staff?.map((person) => person.id), ["s1"]);
+  assert.equal(nextOffice?.value, "");
   assert.deepEqual(nextTransport?.staff, []);
   assert.equal(nextTransport?.value, "8時台あり");
 });
@@ -73,14 +73,14 @@ test("メモの職員は複数選べ、受入の制限はメモには付かな�
   const ishikawa = staff("s2", "石川 真由");
   slot.staffOnDuty = [aoki, ishikawa];
   slot = assignDuty(slot, "reception", aoki).slot;
-  const support = slot.notes.find((note) => note.id === "note-support");
-  assert.ok(support);
-  support.staff = [aoki, ishikawa];
-  support.value = "";
+  const office = slot.notes.find((note) => note.id === "note-office");
+  assert.ok(office);
+  office.staff = [aoki, ishikawa];
+  office.value = "";
   const seated = assignPerson(slot, aoki, { type: "seat", key: "A:1" }, settings.tables);
   assert.match(seated.error, /受入/);
   const loaded = validateSlots({ t0900: slot }, settings, undefined, roster);
-  assert.equal(loaded.t0900.notes.find((note) => note.id === "note-support")?.staff?.length, 2);
+  assert.equal(loaded.t0900.notes.find((note) => note.id === "note-office")?.staff?.length, 2);
   const hydrated = hydrateSlotNotes(slot, roster);
-  assert.equal(hydrated.notes.find((note) => note.id === "note-support")?.staff?.length, 2);
+  assert.equal(hydrated.notes.find((note) => note.id === "note-office")?.staff?.length, 2);
 });

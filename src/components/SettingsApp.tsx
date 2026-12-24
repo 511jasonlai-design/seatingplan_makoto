@@ -7,7 +7,8 @@ import { useLocation } from "./LocationProvider";
 import { defaultSettings } from "@/lib/defaults";
 import { isSpecialAreaId, SPECIAL_AREAS } from "@/lib/special-areas";
 import { newId } from "@/lib/people";
-import type { Settings, TableConfig, TableZone } from "@/lib/types";
+import { isDailyLabel } from "@/lib/daily-duties";
+import type { PersonRow, Settings, TableConfig, TableZone } from "@/lib/types";
 import { workMark } from "@/lib/seat-work";
 
 type TableDraft = Omit<TableConfig, "seats"> & { seatText: string };
@@ -22,6 +23,7 @@ const zoneLabel: Record<TableZone, string> = {
 export function SettingsApp() {
   const { id: locationId, name: locationName, ready } = useLocation();
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [staff, setStaff] = useState<PersonRow[]>([]);
   const [tables, setTables] = useState<TableDraft[]>([]);
   const [version, setVersion] = useState(0);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -31,9 +33,13 @@ export function SettingsApp() {
     if (!ready) return;
     let cancel = false;
     setStatus("loading");
-    void api<{ settings: Settings; version: number }>("/api/settings")
-      .then((res) => {
+    void Promise.all([
+      api<{ settings: Settings; version: number }>("/api/settings"),
+      api<{ people: PersonRow[] }>("/api/roster"),
+    ])
+      .then(([res, roster]) => {
         if (cancel) return;
+        setStaff(roster.people.filter((p) => p.active && p.kind === "staff"));
         setSettings(res.settings);
         setTables(res.settings.tables.map((table) => ({ ...table, seatText: table.seats.join(", ") })));
         setVersion(res.version);
@@ -64,6 +70,10 @@ export function SettingsApp() {
   }
 
   const save = async () => {
+    if (settings.notes.some((n) => isDailyLabel(n.label))) {
+      setMessage("支援担当と鍵当番は全時間帯共通の欄で設定してください。");
+      return;
+    }
     const payload: Settings = {
       ...settings,
       tables: tables.map((table) => ({
@@ -83,7 +93,7 @@ export function SettingsApp() {
         body: JSON.stringify({ settings: payload, version }),
       });
       setVersion(saved.version);
-      setMessage("保存しました。配置画面を開き直すと卓と時間帯に反映されます。");
+      setMessage("保存しました。配置画面を開き直すと設定が反映されます。");
     } catch (error) {
       setMessage(error instanceof ApiError ? error.message : "保存できませんでした");
     }
@@ -91,7 +101,7 @@ export function SettingsApp() {
 
   const reset = () => {
     const base = defaultSettings();
-    setSettings({ ...base, demo: settings.demo, facilityName: settings.facilityName });
+    setSettings({ ...base, managerStaffId: settings.managerStaffId, demo: settings.demo, facilityName: settings.facilityName });
     setTables(base.tables.map((table) => ({ ...table, seatText: table.seats.join(", ") })));
     setMessage("初期の卓・時間・作業場所に戻しました。保存するまで確定しません。");
   }
@@ -104,6 +114,25 @@ export function SettingsApp() {
       </p>
       {message && <p className="notice">{message}</p>}
       <AccountPanel />
+
+      <section className="panel">
+        <h2>全時間帯共通の担当</h2>
+        <p className="muted">新しい日の支援担当には、この拠点の管理者が入ります。鍵当番は空欄で始まります。どちらも配置画面でその日だけ変更できます。</p>
+        <label>
+          管理者　
+          <select
+            aria-label="管理者（支援担当の初期値）"
+            value={settings.managerStaffId ?? ""}
+            onChange={(event) => setSettings({ ...settings, managerStaffId: event.target.value })}
+          >
+            <option value="">氏名を指定せず「管理者」と表示</option>
+            {settings.managerStaffId && !staff.some((p) => p.id === settings.managerStaffId) && (
+              <option disabled value={settings.managerStaffId}>名簿外のため「管理者」と表示</option>
+            )}
+            {staff.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+      </section>
 
       <section className="panel">
         <h2>表示名</h2>
