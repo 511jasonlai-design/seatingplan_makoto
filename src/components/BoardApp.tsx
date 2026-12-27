@@ -7,7 +7,7 @@ import { ApiError, api } from "@/lib/client";
 import { addIsoDays, formatJaDate, formatJaTime, isIsoDate, todayTokyo, weekdayLabels, weekdayMon1 } from "@/lib/dates";
 import { newId, personLabel } from "@/lib/people";
 import { areaStaffBeside, shortNameMap, shownName, slotDisplayPeople } from "@/lib/display-name";
-import { showCleaningFrame } from "@/lib/cleaning";
+import { showCleaningFrame, showRegularChartBoxes } from "@/lib/cleaning";
 import { emptyFreeBox, freeBoxesOf, FREE_BOX_LIMIT, unplacedFreeBoxes } from "@/lib/free-boxes";
 import { isFullSpan, slotTimes, spanLabel } from "@/lib/quarter";
 import { DAILY_ROLES, UNASSIGNED_KEY, dutyOptions, isDailyLabel, resolveDailyDuties, type DailyDuties } from "@/lib/daily-duties";
@@ -661,6 +661,7 @@ export function BoardApp() {
   const trayBoxes = unplacedFreeBoxes(slot.areas);
   const cleaningArea = cleaningAreaOf(slot.areas);
   const cleaningVisible = showCleaningFrame(locationId, slotLabel);
+  const regularChartVisible = showRegularChartBoxes(locationId, slotLabel);
   const displayNames = shortNameMap([
     ...slotDisplayPeople(slot),
     { id: daily.support.id, name: daily.support.name },
@@ -936,9 +937,11 @@ export function BoardApp() {
           <li>右上は左が職員の担当、右がメモです。担当もメモも「＋ 職員」から職員を選びます。メモには複数の職員を入れられます。受入・サポート・送迎の制限はメモには付きません。以前の自由記述は消さず、欄の下に残します。既定の送迎メモの保存名は送迎のままです。＋ メモ欄を追加すると、欄を増やせます。</li>
           <li>座席の作業は「割り当てる」から始めます。席を押すか座席番号を選び、作業を指定して「座席表に反映」します。作業は席に付き、利用者を別の席へ移しても残ります。「終了」すると、いつもの配置に戻ります。</li>
           <li>席のない場所へ置くときは「自由配置を追加」します。作業名と利用者を入れ、枠をフロアの空きへドラッグします。枠には時間・作業・利用者名が残ります。</li>
+          <li>松前の15:00-15:30は、施設内掃除の枠だけを出します。出勤の一覧から、掃除する利用者をその枠へ置きます。座席やほかの作業場所の記録は残します。</li>
         </ul>
       </details>
 
+      {regularChartVisible && (
       <SeatWorkPanel
         tables={settings.tables}
         works={settings.works}
@@ -988,6 +991,7 @@ export function BoardApp() {
           replaceSlot({ ...current, seatWorks: { ...prev.seatWorks } }, true);
         }}
       />
+      )}
 
       <div className="workspace">
         <div className="main-col">
@@ -1051,6 +1055,7 @@ export function BoardApp() {
             />
           </div>
 
+          {regularChartVisible && (
           <div className="floor-scroll">
             <FloorPlan
               tables={settings.tables}
@@ -1072,7 +1077,9 @@ export function BoardApp() {
               onPointerDown={bind}
             />
           </div>
+          )}
 
+          {regularChartVisible && (
           <section className="free-tray" aria-label="自由配置">
             <div className="free-tray-head">
               <h2>自由配置</h2>
@@ -1186,12 +1193,24 @@ export function BoardApp() {
               ))}
             </div>
           </section>
+          )}
 
           {cleaningVisible && (
-            <article className="cleaning-frame" aria-label="施設内掃除" data-drop={`area-people:${cleaningArea.id}`}>
+            <article
+              className="cleaning-frame solo"
+              aria-label="施設内掃除"
+              data-drop={`area-people:${cleaningArea.id}`}
+              onPointerDown={(event) => {
+                if ((event.target as HTMLElement | null)?.closest("[data-person-id]")) return;
+                bind(event, null);
+              }}
+            >
               <h2>施設内掃除</h2>
               <p className="muted">15:00-15:30 の松前だけ、特定の利用者を入れます。</p>
-              <div className={overId === `area-people:${cleaningArea.id}` ? "people-zone over" : "people-zone"}>
+              <div
+                className={overId === `area-people:${cleaningArea.id}` ? "people-zone over" : "people-zone"}
+                data-drop={`area-people:${cleaningArea.id}`}
+              >
                 {cleaningArea.people.map((person) => (
                   <PersonChip
                     key={`${person.id}-${person.start}`}
@@ -1209,6 +1228,7 @@ export function BoardApp() {
             </article>
           )}
 
+          {regularChartVisible && (
           <div className="areas">
             {workAreas.map((area, index) => (
               <AreaCard
@@ -1295,7 +1315,9 @@ export function BoardApp() {
               作業場所を追加
             </button>
           </div>
+          )}
 
+          {regularChartVisible && (
           <div className="special-areas">
             {fixedAreas.map((area) => (
               <SpecialAreaBox
@@ -1327,6 +1349,7 @@ export function BoardApp() {
               />
             ))}
           </div>
+          )}
 
           <label className="memo">
             特別事項メモ

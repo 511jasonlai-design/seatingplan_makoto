@@ -583,6 +583,8 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .free-box-head { display: flex; gap: 6px; align-items: center; cursor: grab; }
 .free-box-head input { min-height: 32px; width: 8em; }
 .free-box.over, .cleaning-frame.over { outline: 3px solid var(--green); }
+.cleaning-frame.solo { min-height: 160px; }
+.cleaning-frame.solo .people-zone { min-height: 96px; }
 .special-time-set { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
 .special-time-set label { display: flex; gap: 4px; align-items: center; }
 .print-support { margin-left: auto; font-weight: 700; }
@@ -593,6 +595,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
   gap: 0 4px;
 }
 .print-cleaning { border: 1px solid black; margin-top: 1mm; padding: 0.6mm 1mm; font-size: 7pt; display: flex; gap: 8px; }
+.print-cleaning.solo { min-height: 16mm; align-items: flex-start; font-size: 9pt; padding: 1.2mm 1.4mm; }
 .print-floor.floor-canvas { min-height: 42mm; padding-bottom: 10mm; }
 .print-floor .free-box.on-floor { min-width: 16mm; font-size: 6.5pt; padding: 0.4mm; }
 .staff-zone { min-height: 48px; background: #f4f7f8; margin-top: 6px; }

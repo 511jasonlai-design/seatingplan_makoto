@@ -9,3 +9,7 @@ export function isCleaningSlotLabel(label: string): boolean {
 export function showCleaningFrame(locationId: LocationId | string, slotLabel: string): boolean {
   return locationId === "matsumae" && isCleaningSlotLabel(slotLabel);
 }
+
+export function showRegularChartBoxes(locationId: LocationId | string, slotLabel: string): boolean {
+  return !showCleaningFrame(locationId, slotLabel);
+}
