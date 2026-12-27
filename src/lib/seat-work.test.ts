@@ -55,7 +55,8 @@ test("同じ卓に複数の作業を置ける", () => {
   const seatWorks = assignSeatWorks(assignSeatWorks({}, [7, 8], pack), [13, 14], inspect);
   const view = tableWorkView(table, seatWorks, works);
   assert.equal(view.pattern, "B");
-  assert.equal(view.heading, "2種類");
+  assert.equal(view.heading, "箱詰め 検品");
+  assert.deepEqual(view.headingNames, ["箱詰め", "検品"]);
   assert.deepEqual(view.bands.map((band) => band.seats), [[7, 8], [13, 14]]);
 });
 
@@ -199,7 +200,16 @@ test("一部未設定の卓は未設定を見分けられる", () => {
   const view = tableWorkView(table, seatWorks, works);
   assert.ok(view.pattern === "B" || view.pattern === "C");
   assert.deepEqual(view.unsetSeats, [15, 16]);
-  assert.match(view.heading, /未設定/);
+  assert.equal(view.heading, "箱詰め");
+  assert.doesNotMatch(view.heading, /未設定/);
+});
+
+test("作業のない卓は未設定と出さない", () => {
+  const table = settings.tables[0];
+  const view = tableWorkView(table, {}, works);
+  assert.equal(view.pattern, "D");
+  assert.equal(view.heading, "");
+  assert.deepEqual(view.headingNames, []);
 });
 
 test("座席番号はレイアウトから取り、31に固定しない", () => {

@@ -5,16 +5,18 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
 import { formatJaDate, isIsoDate, todayTokyo, weekdayMon1 } from "@/lib/dates";
-import { personLabel } from "@/lib/people";
+import { areaStaffBeside, shortNameMap, shownName, slotDisplayPeople } from "@/lib/display-name";
+import { showCleaningFrame } from "@/lib/cleaning";
+import { freeBoxesOf } from "@/lib/free-boxes";
 import { areaLabel, dailyWorkers, printError, slotsForDay } from "@/lib/slot-ops";
 import { resolveDailyDuties, type DailyDuties } from "@/lib/daily-duties";
 import { DUTY_ROLES, emptyDuties } from "@/lib/duties";
 import { displayNoteLabel, hydrateSlotsNotes, noteDisplayText, noteHasContent } from "@/lib/note-text";
-import { regularAreas, specialAreasOf } from "@/lib/special-areas";
+import { cleaningAreaOf, regularAreas, specialAreasOf } from "@/lib/special-areas";
 import { applyTemporaryToSlots, scheduledUserIds, temporaryPeople } from "@/lib/temporary";
 import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
 import { printSlotPages } from "@/lib/drop-target";
-import { slotTimes } from "@/lib/quarter";
+import { slotTimes, spanLabel } from "@/lib/quarter";
 import { summarizeSeatWorks, workMark } from "@/lib/seat-work";
 import { FloorPlan } from "./FloorPlan";
 import { useLocation } from "./LocationProvider";
@@ -83,6 +85,11 @@ export function PrintApp() {
     <p role="alert" className="error-box">{error}</p>
     <Link href={`/?date=${date}`} className="btn">配置に戻る</Link>
   </div>;
+  const dayNames = shortNameMap([
+    ...Object.values(slots).flatMap((slot) => slotDisplayPeople(slot)),
+    { id: daily.support.id, name: daily.support.name },
+    { id: daily.key.id, name: daily.key.name },
+  ]);
   return (
     <div className="print-page">
       <div className="no-print print-tools">
@@ -100,27 +107,31 @@ export function PrintApp() {
             <h1>{settings.facilityName}</h1>
             <p>{locationName} {formatJaDate(date)}</p>
             <div className="print-daily">
-              <span>支援担当　{daily.support.name}</span>
-              <span>鍵当番　{daily.key.name}</span>
+              <span>鍵当番　{shownName(daily.key, dayNames)}</span>
             </div>
             <strong>施設外就労（当日）{total}人</strong>
             {sample && <strong className="sample-mark">見本</strong>}
+            <span className="print-support">支援担当　{shownName(daily.support, dayNames)}</span>
           </header>
           {pageSlots.map((item) => {
             const slot = slots[item.id];
             if (!slot) return null;
             const notes = slot.notes.filter((note) => noteHasContent(note));
+            const names = shortNameMap(slotDisplayPeople(slot));
+            const nameOf = (person: { id: string; name: string }) => shownName(person, names);
+            const times = slotTimes(item.label);
+            const cleaning = cleaningAreaOf(slot.areas);
             return (
               <section key={item.id} className="print-slot">
                 <div className="print-slot-head">
                   <strong>{item.label}</strong>
-                  <span>職員: {slot.staffOnDuty.map((person) => person.name).join("、") || "—"}</span>
+                  <span>職員: {slot.staffOnDuty.map((person) => nameOf(person)).join("、") || "—"}</span>
                   <span className="print-duties">
                     {DUTY_ROLES.map((role) => {
                       const people = (slot.duties ?? emptyDuties())[role.id];
                       return (
                         <span key={role.id}>
-                          {role.label}: {people.map((person) => person.name).join("、") || "—"}
+                          {role.label}: {people.map((person) => nameOf(person)).join("、") || "—"}
                         </span>
                       );
                     })}
@@ -134,38 +145,53 @@ export function PrintApp() {
                 <FloorPlan
                   tables={settings.tables}
                   seats={slot.seats}
-                  times={slotTimes(item.label)}
+                  times={times}
                   mode="print"
                   works={settings.works}
                   seatWorks={slot.seatWorks ?? {}}
+                  freeBoxes={freeBoxesOf(slot.areas)}
+                  nameOf={nameOf}
                 />
                 <PrintSeatWorks settings={settings} slot={slot} />
+                {showCleaningFrame(locationId, item.label) && (
+                  <div className="print-cleaning">
+                    <b>施設内掃除</b>
+                    <span>{cleaning.people.map((person) => nameOf(person)).join("、")}</span>
+                  </div>
+                )}
                 <div className="print-areas">
-                  {regularAreas(slot.areas).map((area) => (
-                    <div key={area.id} className="print-area">
-                      <b>{areaLabel(area)}</b>
-                      {area.tanto && <span>担当 {area.tanto}</span>}
-                      <span>{area.people.map((person) => personLabel(person)).join("、")}</span>
-                      {area.staff.length > 0 && <span>職員 {area.staff.map((person) => person.name).join("、")}</span>}
-                    </div>
-                  ))}
+                  {regularAreas(slot.areas).map((area) => {
+                    const staffBeside = areaStaffBeside(area, nameOf, slotDisplayPeople(slot).map((person) => person.name));
+                    return (
+                      <div key={area.id} className="print-area">
+                        <div className="print-area-head">
+                          <b>{areaLabel(area)}</b>
+                          {staffBeside && <span>{staffBeside}</span>}
+                        </div>
+                        <div className="print-area-people">
+                          {area.people.map((person) => (
+                            <span key={`${person.id}-${person.start}`}>{nameOf(person)}</span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
                 <div className="print-special">
                   {specialAreasOf(slot.areas).map((area) => {
-                    const times = slotTimes(item.label);
                     const rows = [...area.people, ...area.staff];
-                    const start = rows.length ? Math.min(...rows.map((person) => person.start)) : 0;
-                    const end = rows.length ? Math.max(...rows.map((person) => person.end)) : slot.quarterCount;
-                    const activityTime = times[start] && times[end] ? `${times[start]}〜${times[end]}` : "";
-                    const personTime = (person: { name: string; number: number | null; start: number; end: number }) => {
+                    const start = area.timeStart ?? (rows.length ? Math.min(...rows.map((person) => person.start)) : 0);
+                    const end = area.timeEnd ?? (rows.length ? Math.max(...rows.map((person) => person.end)) : slot.quarterCount);
+                    const activityTime = times[start] && times[end] ? `${times[start]}〜${times[end]}` : spanLabel(times, start, end);
+                    const personTime = (person: { id: string; name: string; start: number; end: number }) => {
                       const span = times[person.start] && times[person.end] ? ` ${times[person.start]}〜${times[person.end]}` : "";
-                      return `${personLabel(person)}${span}`;
+                      return `${nameOf(person)}${span}`;
                     };
                     return (
                       <div key={area.id} className={`print-area print-special-box print-${area.id}`}>
                         <b>{area.name}</b>
                         {activityTime && <span>{activityTime}</span>}
-                        {area.id !== "area-meeting" && area.tanto && <span>担当 {area.tanto}</span>}
+                        {area.id !== "area-meeting" && area.tanto && <span>{area.id === "area-monitoring" ? area.tanto : `担当 ${area.tanto}`}</span>}
                         <span>{area.people.map((person) => personTime(person)).join("、")}</span>
                         {area.staff.length > 0 && <span>職員 {area.staff.map((person) => personTime(person)).join("、")}</span>}
                       </div>
@@ -198,11 +224,6 @@ function PrintSeatWorks({ settings, slot }: { settings: Settings; slot: SlotStat
           </span>
         );
       })}
-      {summary.unset.count > 0 && (
-        <span>
-          — 未設定 {summary.unset.label} {summary.unset.count}席
-        </span>
-      )}
     </div>
   );
 }

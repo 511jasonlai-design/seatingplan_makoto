@@ -17,7 +17,8 @@ test("特別欄は欠けていても必ず付き、通常の作業場所とは�
   const stripped = slot.areas.filter((area) => !isSpecialAreaId(area.id));
   const restored = ensureSpecialAreas(stripped);
   assert.equal(restored.filter((area) => isSpecialAreaId(area.id)).length, 2);
-  assert.equal(restored.filter((area) => !isSpecialAreaId(area.id)).length, stripped.length);
+  assert.equal(restored.filter((area) => !isSpecialAreaId(area.id) && area.id !== "area-cleaning").length, stripped.filter((area) => area.id !== "area-cleaning").length);
+  assert.ok(restored.some((area) => area.id === "area-cleaning"));
 });
 
 test("旧データの特別欄にいた人は残し、重複は一つにまとめる", () => {

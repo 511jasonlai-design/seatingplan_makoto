@@ -2,15 +2,14 @@
 
 import { isFullSpan, spanLabel } from "@/lib/quarter";
 import {
-  formatSeatList,
+  fitWorkNames,
   seatWorkId,
   tableWorkView,
   workMark,
-  workName,
   type SeatWorkMap,
 } from "@/lib/seat-work";
 import { seatKey } from "@/lib/slot-ops";
-import type { DragPerson, TableConfig, TableZone, TimedPerson, WorkTemplate } from "@/lib/types";
+import type { DragPerson, PersonRef, TableConfig, TableZone, TimedPerson, WorkArea, WorkTemplate } from "@/lib/types";
 
 type DisplayMode = "bands" | "compact";
 
@@ -26,8 +25,11 @@ type Props = {
   displayMode?: DisplayMode;
   pickMode?: boolean;
   pickedSeats?: number[];
+  freeBoxes?: WorkArea[];
+  nameOf?: (person: Pick<PersonRef, "id" | "name">) => string;
   onSeatPick?: (seat: number) => void;
   onPointerDown?: (event: React.PointerEvent, person: DragPerson | null) => void;
+  onFreeBoxPointerDown?: (event: React.PointerEvent, boxId: string) => void;
 };
 
 const zones: TableZone[] = ["left", "top", "bottom", "extra"];
@@ -41,11 +43,14 @@ export function FloorPlan({
   mode = "screen",
   works = [],
   seatWorks = {},
-  displayMode = "bands",
+  displayMode: _displayMode = "bands",
   pickMode = false,
   pickedSeats = [],
+  freeBoxes = [],
+  nameOf,
   onSeatPick,
   onPointerDown,
+  onFreeBoxPointerDown,
 }: Props) {
   const grouped = Object.fromEntries(zones.map((zone) => [zone, tables.filter((table) => table.zone === zone)])) as Record<
     TableZone,
@@ -63,16 +68,17 @@ export function FloorPlan({
       interactive={interactive}
       works={works}
       seatWorks={seatWorks}
-      displayMode={mode === "print" ? "compact" : displayMode}
       pickMode={interactive && pickMode}
       pickedSeats={pickedSeats}
+      nameOf={nameOf}
       onSeatPick={onSeatPick}
       onPointerDown={onPointerDown}
     />
   );
   const topTables = mode === "print" ? [...grouped.top, ...grouped.extra] : grouped.top;
+  const placed = freeBoxes.filter((box) => box.x != null && box.y != null);
   return (
-    <div className={mode === "print" ? "floor print-floor" : "floor"}>
+    <div className={mode === "print" ? "floor print-floor floor-canvas" : "floor floor-canvas"} data-floor-canvas={interactive ? "1" : undefined}>
       <div className="floor-body">
         {grouped.left.length > 0 && <div className="floor-left">{grouped.left.map(card)}</div>}
         <div className="floor-right">
@@ -81,6 +87,19 @@ export function FloorPlan({
         </div>
       </div>
       {mode !== "print" && grouped.extra.length > 0 && <div className="floor-extra">{grouped.extra.map(card)}</div>}
+      {placed.map((box) => (
+        <FreeBoxOnFloor
+          key={box.id}
+          box={box}
+          times={times}
+          interactive={interactive}
+          selectedId={selectedId ?? null}
+          overId={overId ?? null}
+          nameOf={nameOf}
+          onPointerDown={onPointerDown}
+          onFreeBoxPointerDown={onFreeBoxPointerDown}
+        />
+      ))}
     </div>
   );
 }
@@ -94,9 +113,9 @@ function TableCard({
   interactive,
   works,
   seatWorks,
-  displayMode,
   pickMode,
   pickedSeats,
+  nameOf,
   onSeatPick,
   onPointerDown,
 }: {
@@ -108,72 +127,55 @@ function TableCard({
   interactive: boolean;
   works: WorkTemplate[];
   seatWorks: SeatWorkMap;
-  displayMode: DisplayMode;
   pickMode: boolean;
   pickedSeats: number[];
+  nameOf?: (person: Pick<PersonRef, "id" | "name">) => string;
   onSeatPick?: (seat: number) => void;
   onPointerDown?: (event: React.PointerEvent, person: DragPerson | null) => void;
 }) {
   const view = tableWorkView(table, seatWorks, works);
-  const showBands = displayMode === "bands" && view.pattern === "B";
-  const seatGroups = showBands ? view.bands.map((band) => band.seats) : [table.seats];
+  const budget = Math.max(4, table.cols * 5);
+  const workNames = fitWorkNames(view.headingNames, budget);
   return (
     <section className="table-card" aria-label={table.label}>
       <h3 className="table-cap">
-        <span>{table.label}</span>
-        {view.pattern === "A" && <span className="table-work">{view.heading}</span>}
-        {view.pattern === "D" && <span className="table-work unset">未設定</span>}
-        {(view.pattern === "B" || view.pattern === "C") && <span className="table-work">{view.heading}</span>}
+        <span className="table-name">{table.label}</span>
+        {workNames.length > 0 && (
+          <span className="table-works">
+            {workNames.map((name) => (
+              <span key={name} className="table-work">
+                {name}
+              </span>
+            ))}
+          </span>
+        )}
       </h3>
-      {(view.pattern === "C" || (view.pattern === "B" && displayMode === "compact") || (view.unsetSeats.length > 0 && view.pattern !== "D" && view.pattern !== "B")) && (
-        <ul className="table-work-legend">
-          {view.legend.map((row) => (
-            <li key={row.workId || "unset"}>
-              <WorkTag works={works} workId={row.workId} />
-              <span>{formatSeatList(row.seats)}</span>
-            </li>
+      <div className="table-block">
+        <div
+          className="table-grid"
+          style={{ gridTemplateColumns: `repeat(${table.cols}, ${interactive ? "88px" : "15mm"})` }}
+        >
+          {table.seats.map((seat) => (
+            <SeatCell
+              key={seatKey(table.id, seat)}
+              table={table}
+              seat={seat}
+              seats={seats}
+              times={times}
+              overId={overId}
+              selectedId={selectedId}
+              interactive={interactive}
+              works={works}
+              workId={seatWorkId(seatWorks, seat)}
+              picked={pickedSeats.includes(seat)}
+              pickMode={pickMode}
+              nameOf={nameOf}
+              onSeatPick={onSeatPick}
+              onPointerDown={onPointerDown}
+            />
           ))}
-        </ul>
-      )}
-      {seatGroups.map((group, index) => {
-        const band = showBands ? view.bands[index] : null;
-        return (
-          <div key={`${table.id}-${index}`} className="table-block">
-            {band && (
-              <div
-                className={band.workId ? "work-band" : "work-band unset"}
-                style={bandStyle(works, band.workId)}
-              >
-                <WorkTag works={works} workId={band.workId} />
-                <span>{formatSeatList(band.seats)}</span>
-              </div>
-            )}
-            <div
-              className="table-grid"
-              style={{ gridTemplateColumns: `repeat(${table.cols}, ${interactive ? "88px" : "15mm"})` }}
-            >
-              {group.map((seat) => (
-                <SeatCell
-                  key={seatKey(table.id, seat)}
-                  table={table}
-                  seat={seat}
-                  seats={seats}
-                  times={times}
-                  overId={overId}
-                  selectedId={selectedId}
-                  interactive={interactive}
-                  works={works}
-                  workId={seatWorkId(seatWorks, seat)}
-                  picked={pickedSeats.includes(seat)}
-                  pickMode={pickMode}
-                  onSeatPick={onSeatPick}
-                  onPointerDown={onPointerDown}
-                />
-              ))}
-            </div>
-          </div>
-        );
-      })}
+        </div>
+      </div>
     </section>
   );
 }
@@ -190,6 +192,7 @@ function SeatCell({
   workId,
   picked,
   pickMode,
+  nameOf,
   onSeatPick,
   onPointerDown,
 }: {
@@ -204,6 +207,7 @@ function SeatCell({
   workId: string;
   picked: boolean;
   pickMode: boolean;
+  nameOf?: (person: Pick<PersonRef, "id" | "name">) => string;
   onSeatPick?: (seat: number) => void;
   onPointerDown?: (event: React.PointerEvent, person: DragPerson | null) => void;
 }) {
@@ -246,7 +250,7 @@ function SeatCell({
       <span className="seat-no">
         {seat}
         <span className="seat-work-mark" aria-hidden="true">
-          {mark ? mark.symbol : "—"}
+          {mark ? mark.symbol : ""}
         </span>
       </span>
       {occupants.map((person) => {
@@ -270,7 +274,7 @@ function SeatCell({
                 : undefined
             }
           >
-            <span className="seat-name">{person.name}</span>
+            <span className="seat-name">{nameOf ? nameOf(person) : person.name}</span>
             {label ? <span className="seat-time">{label}</span> : null}
           </div>
         );
@@ -279,17 +283,63 @@ function SeatCell({
   );
 }
 
-function WorkTag({ works, workId }: { works: WorkTemplate[]; workId: string }) {
-  if (!workId) return <span className="work-tag unset">— 未設定</span>;
-  const mark = workMark(works, workId);
+function FreeBoxOnFloor({
+  box,
+  times,
+  interactive,
+  selectedId,
+  overId,
+  nameOf,
+  onPointerDown,
+  onFreeBoxPointerDown,
+}: {
+  box: WorkArea;
+  times: string[];
+  interactive: boolean;
+  selectedId: string | null;
+  overId: string | null;
+  nameOf?: (person: Pick<PersonRef, "id" | "name">) => string;
+  onPointerDown?: (event: React.PointerEvent, person: DragPerson | null) => void;
+  onFreeBoxPointerDown?: (event: React.PointerEvent, boxId: string) => void;
+}) {
+  const peopleId = `area-people:${box.id}`;
+  const person = box.people[0];
+  const time = person && times[person.start] && times[person.end] ? `${times[person.start]}〜${times[person.end]}` : "";
   return (
-    <span className="work-tag" style={mark ? { color: mark.ink } : undefined}>
-      {mark?.symbol ?? "●"} {workName(works, workId)}
-    </span>
+    <article
+      className={overId === peopleId ? "free-box on-floor over" : "free-box on-floor"}
+      style={{ left: `${box.x}%`, top: `${box.y}%` }}
+      data-drop={interactive ? peopleId : undefined}
+      aria-label={box.name}
+    >
+      <header
+        className="free-box-head"
+        onPointerDown={interactive ? (event) => onFreeBoxPointerDown?.(event, box.id) : undefined}
+      >
+        <strong>{box.name}</strong>
+        {time && <span>{time}</span>}
+      </header>
+      {person ? (
+        <div
+          className={selectedId === person.id ? "seat-chip selected" : "seat-chip"}
+          data-person-id={person.id}
+          onPointerDown={
+            interactive
+              ? (event) => {
+                  event.stopPropagation();
+                  onPointerDown?.(event, {
+                    ...person,
+                    drag: { kind: "placed", place: { type: "area-people", areaId: box.id }, start: person.start, end: person.end },
+                  });
+                }
+              : undefined
+          }
+        >
+          <span className="seat-name">{nameOf ? nameOf(person) : person.name}</span>
+        </div>
+      ) : (
+        interactive && <span className="muted">利用者をドロップ</span>
+      )}
+    </article>
   );
-}
-
-function bandStyle(works: WorkTemplate[], workId: string): React.CSSProperties | undefined {
-  const mark = workId ? workMark(works, workId) : null;
-  return mark ? { background: mark.tint, color: mark.ink } : undefined;
 }

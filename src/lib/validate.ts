@@ -1,7 +1,8 @@
 import { UNASSIGNED_KEY, dutyOptions, isDailyLabel, type DailyDuties } from "./daily-duties";
 import { defaultSettings } from "./defaults";
 import { quarterCountFor, spanConflict } from "./quarter";
-import { ensureSettingsAreas, ensureSpecialAreas, isSpecialAreaId, specialAreaName } from "./special-areas";
+import { clampPercent, isFreeBox } from "./free-boxes";
+import { ensureSettingsAreas, ensureSpecialAreas, isFixedAreaId, specialAreaName } from "./special-areas";
 import { dutyConflict, readDuties } from "./duties";
 import { defaultWorks } from "./defaults";
 import { migrateNote, readNoteStaff } from "./note-text";
@@ -238,7 +239,7 @@ function validateSlot(value: unknown, settings: Settings, slotId: string, staff:
     if (!item || typeof item !== "object") throw new ValidationError("作業場所の形式が正しくありません");
     const area = item as Record<string, unknown>;
     const id = cleanId(area.id);
-    const name = isSpecialAreaId(id) ? specialAreaName(id) : cleanName(area.name, 40);
+    const name = isFixedAreaId(id) ? specialAreaName(id) : cleanName(area.name, 40);
     if (!id || !name) throw new ValidationError("作業場所の名前を入力してください");
     if (areaIds.has(id)) throw new ValidationError("作業場所が重複しています");
     areaIds.add(id);
@@ -246,13 +247,18 @@ function validateSlot(value: unknown, settings: Settings, slotId: string, staff:
     if (workType !== undefined && workType !== "" && workType !== "就労" && workType !== "支援") {
       throw new ValidationError("就労種別を確認してください");
     }
+    const free = isFreeBox({ id, free: area.free === true });
+    const timeStart = Number.isInteger(area.timeStart) ? Number(area.timeStart) : null;
+    const timeEnd = Number.isInteger(area.timeEnd) ? Number(area.timeEnd) : null;
     return {
       workType,
       id,
       name,
       tanto: cleanText(area.tanto ?? "", 200).trim(),
-      people: timedList(area.people ?? [], name, 80, count),
+      people: timedList(area.people ?? [], name, free ? 1 : 80, count),
       staff: timedList(area.staff ?? [], `${name}の職員`, 40, count),
+      ...(free ? { free: true, x: clampPercent(area.x), y: clampPercent(area.y) } : {}),
+      ...(timeStart != null || timeEnd != null ? { timeStart, timeEnd } : {}),
     };
   });
   if (!Array.isArray(row.notes) || row.notes.length > 30) throw new ValidationError("メモ欄が多すぎます");
@@ -331,6 +337,9 @@ function validateSlot(value: unknown, settings: Settings, slotId: string, staff:
     for (const person of area.staff) {
       bookings.push({ personId: person.id, place: `area-staff:${area.id}`, exclusive: false, start: person.start, end: person.end, label: `${areaLabel(area)}（職員）` });
     }
+  }
+  for (const area of slot.areas) {
+    if (isFreeBox(area) && area.people.length > 1) throw new ValidationError("自由配置の枠には1人だけ置けます");
   }
   const conflict = spanConflict(bookings, slot.quarterCount);
   if (conflict) throw new ValidationError(conflict);
