@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { showCleaningFrame } from "./cleaning";
+import { showCleaningFrame, showRegularChartBoxes } from "./cleaning";
 import { defaultSettings } from "./defaults";
 import { clampPercent, emptyFreeBox } from "./free-boxes";
-import { assignPerson, emptySlot, materializeSlots, timedPerson } from "./slot-ops";
+import { assignPerson, emptySlot, materializeSlots, movePerson, setAttendance, timedPerson } from "./slot-ops";
 import { cleaningAreaOf, regularAreas } from "./special-areas";
 import { validateSlots } from "./validate";
 import type { PersonRef } from "./types";
@@ -53,6 +53,50 @@ test("掃除枠は松前の15:00-15:30だけ出す", () => {
   assert.equal(showCleaningFrame("honmachi", "15:00-15:30"), false);
   const slot = emptySlot(settings, null);
   assert.equal(cleaningAreaOf(slot.areas).name, "施設内掃除");
+});
+
+test("松前の15:00-15:30は通常の座席表の枠を出さない", () => {
+  assert.equal(showRegularChartBoxes("matsumae", "15:00-15:30"), false);
+  assert.equal(showRegularChartBoxes("matsumae", "15:00〜15:30"), false);
+  assert.equal(showRegularChartBoxes("matsumae", "14:00-15:00"), true);
+  assert.equal(showRegularChartBoxes("honmachi", "15:00-15:30"), true);
+  assert.equal(showRegularChartBoxes("konohana", "15:00-15:30"), true);
+  assert.equal(showRegularChartBoxes("johoku", "15:00-15:30"), true);
+});
+
+test("掃除だけの表示でも座席やほかの欄の記録は消さない", () => {
+  const seated = user("a", "山田 太郎", 1);
+  const cleaner = user("b", "佐藤 花子", 2);
+  const offsite = user("c", "鈴木 一郎", 3);
+  let slot = setAttendance(emptySlot(settings, null), [seated, cleaner, offsite]);
+  slot = movePerson(slot, seated, { type: "seat", key: "A:1" });
+  const placedOffsite = assignPerson(slot, offsite, { type: "area-people", areaId: "area-momo-work" }, settings.tables);
+  assert.equal(placedOffsite.error, "");
+  slot = placedOffsite.slot;
+  const placedCleaner = assignPerson(slot, cleaner, { type: "area-people", areaId: "area-cleaning" }, settings.tables);
+  assert.equal(placedCleaner.error, "");
+  slot = placedCleaner.slot;
+  const monitoring = slot.areas.find((area) => area.id === "area-monitoring")!;
+  monitoring.tanto = "外部の会社";
+  monitoring.timeStart = 0;
+  monitoring.timeEnd = 2;
+  const meeting = slot.areas.find((area) => area.id === "area-meeting")!;
+  meeting.tanto = "青木 直樹";
+  const box = emptyFreeBox("free-keep", "検品");
+  box.x = 20;
+  box.y = 30;
+  slot.areas = [...regularAreas(slot.areas), box, ...slot.areas.filter((area) => !regularAreas(slot.areas).some((item) => item.id === area.id))];
+  slot.seatWorks = { "1": "work-pack" };
+
+  const saved = validateSlots({ t1530: slot }, settings).t1530;
+  const loaded = materializeSlots({ t1530: saved }, settings).t1530;
+  assert.equal(loaded.seats["A:1"][0]?.id, "a");
+  assert.equal(loaded.areas.find((area) => area.id === "area-momo-work")?.people[0]?.id, "c");
+  assert.equal(loaded.areas.find((area) => area.id === "area-monitoring")?.tanto, "外部の会社");
+  assert.equal(loaded.areas.find((area) => area.id === "area-meeting")?.tanto, "青木 直樹");
+  assert.equal(loaded.areas.find((area) => area.id === "free-keep")?.name, "検品");
+  assert.equal(loaded.areas.find((area) => area.id === "area-cleaning")?.people[0]?.id, "b");
+  assert.equal(loaded.seatWorks?.["1"], "work-pack");
 });
 
 test("自由配置の空座標は0にせず、未配置のまま残す", () => {

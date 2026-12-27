@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
 import { formatJaDate, isIsoDate, todayTokyo, weekdayMon1 } from "@/lib/dates";
 import { areaStaffBeside, shortNameMap, shownName, slotDisplayPeople } from "@/lib/display-name";
-import { showCleaningFrame } from "@/lib/cleaning";
+import { showCleaningFrame, showRegularChartBoxes } from "@/lib/cleaning";
 import { freeBoxesOf } from "@/lib/free-boxes";
 import { areaLabel, dailyWorkers, printError, slotsForDay } from "@/lib/slot-ops";
 import { resolveDailyDuties, type DailyDuties } from "@/lib/daily-duties";
@@ -121,6 +121,8 @@ export function PrintApp() {
             const nameOf = (person: { id: string; name: string }) => shownName(person, names);
             const times = slotTimes(item.label);
             const cleaning = cleaningAreaOf(slot.areas);
+            const cleaningOnly = showCleaningFrame(locationId, item.label);
+            const regularChartVisible = showRegularChartBoxes(locationId, item.label);
             return (
               <section key={item.id} className="print-slot">
                 <div className="print-slot-head">
@@ -142,23 +144,28 @@ export function PrintApp() {
                     ))}
                   </span>
                 </div>
-                <FloorPlan
-                  tables={settings.tables}
-                  seats={slot.seats}
-                  times={times}
-                  mode="print"
-                  works={settings.works}
-                  seatWorks={slot.seatWorks ?? {}}
-                  freeBoxes={freeBoxesOf(slot.areas)}
-                  nameOf={nameOf}
-                />
-                <PrintSeatWorks settings={settings} slot={slot} />
-                {showCleaningFrame(locationId, item.label) && (
-                  <div className="print-cleaning">
+                {regularChartVisible && (
+                  <>
+                    <FloorPlan
+                      tables={settings.tables}
+                      seats={slot.seats}
+                      times={times}
+                      mode="print"
+                      works={settings.works}
+                      seatWorks={slot.seatWorks ?? {}}
+                      freeBoxes={freeBoxesOf(slot.areas)}
+                      nameOf={nameOf}
+                    />
+                    <PrintSeatWorks settings={settings} slot={slot} />
+                  </>
+                )}
+                {cleaningOnly && (
+                  <div className="print-cleaning solo">
                     <b>施設内掃除</b>
                     <span>{cleaning.people.map((person) => nameOf(person)).join("、")}</span>
                   </div>
                 )}
+                {regularChartVisible && (
                 <div className="print-areas">
                   {regularAreas(slot.areas).map((area) => {
                     const staffBeside = areaStaffBeside(area, nameOf, slotDisplayPeople(slot).map((person) => person.name));
@@ -177,6 +184,8 @@ export function PrintApp() {
                     );
                   })}
                 </div>
+                )}
+                {regularChartVisible && (
                 <div className="print-special">
                   {specialAreasOf(slot.areas).map((area) => {
                     const rows = [...area.people, ...area.staff];
@@ -198,6 +207,7 @@ export function PrintApp() {
                     );
                   })}
                 </div>
+                )}
                 <div className="print-foot">
                   {slot.memo.trim() && <span>メモ: {slot.memo}</span>}
                 </div>
