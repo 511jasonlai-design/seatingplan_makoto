@@ -1196,10 +1196,21 @@ export function BoardApp() {
           )}
 
           {cleaningVisible && (
-            <article className="cleaning-frame solo" aria-label="施設内掃除" data-drop={`area-people:${cleaningArea.id}`}>
+            <article
+              className="cleaning-frame solo"
+              aria-label="施設内掃除"
+              data-drop={`area-people:${cleaningArea.id}`}
+              onPointerDown={(event) => {
+                if ((event.target as HTMLElement | null)?.closest("[data-person-id]")) return;
+                bind(event, null);
+              }}
+            >
               <h2>施設内掃除</h2>
               <p className="muted">15:00-15:30 の松前だけ、特定の利用者を入れます。</p>
-              <div className={overId === `area-people:${cleaningArea.id}` ? "people-zone over" : "people-zone"}>
+              <div
+                className={overId === `area-people:${cleaningArea.id}` ? "people-zone over" : "people-zone"}
+                data-drop={`area-people:${cleaningArea.id}`}
+              >
                 {cleaningArea.people.map((person) => (
                   <PersonChip
                     key={`${person.id}-${person.start}`}
