@@ -199,6 +199,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .daily-duties label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .daily-duties select { width: 13em; max-width: 100%; font-weight: 400; }
 .daily-duties [role="status"] { color: var(--persimmon); }
+.daily-support { margin-left: auto; }
 @media (max-width: 760px) {
   .daily-duties { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
   .daily-duties strong, .daily-duties [role="status"] { grid-column: 1 / -1; }
@@ -293,6 +294,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 
 .floor-scroll { overflow-x: auto; padding-bottom: 6px; }
 .floor { display: flex; flex-direction: column; gap: 10px; }
+.floor-canvas { position: relative; min-height: 280px; padding: 8px 8px 72px; }
 .floor-body { display: flex; gap: 10px; align-items: flex-start; }
 .floor-left, .floor-right, .floor-row, .floor-extra { display: flex; gap: 10px; align-items: flex-start; }
 .floor-right { flex-direction: column; }
@@ -351,8 +353,10 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .seat-work-mark { margin-left: 3px; font-size: 10px; }
 .seat.picked { outline: 3px solid var(--green); outline-offset: -3px; }
 .seat.pickable { cursor: pointer; }
-.table-cap { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
-.table-work { font-weight: 700; letter-spacing: 0; }
+.table-cap { display: flex; justify-content: flex-start; align-items: baseline; gap: 6px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+.table-name { flex: 0 0 auto; }
+.table-works { display: flex; gap: 6px; min-width: 0; overflow: hidden; }
+.table-work { font-weight: 700; letter-spacing: 0; white-space: nowrap; }
 .table-cap .table-work.unset { color: #d9d0c4; }
 .work-tag.unset { color: var(--muted); }
 .table-work-legend {
@@ -539,6 +543,58 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
   gap: 6px;
   align-items: center;
 }
+.offsite-people {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: repeat(3, minmax(36px, auto));
+  align-items: stretch;
+}
+.offsite-people .muted { grid-column: 1 / -1; white-space: nowrap; }
+.area-title-row, .print-area-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: nowrap;
+}
+.area-staff-beside { font-weight: 700; }
+.free-tray, .cleaning-frame {
+  margin-top: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  padding: 10px;
+}
+.free-tray-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.free-tray-head h2, .cleaning-frame h2 { margin: 0; }
+.free-tray-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.free-box {
+  border: 1px solid var(--line);
+  background: #fffdf8;
+  padding: 6px;
+  min-width: 140px;
+  display: grid;
+  gap: 4px;
+}
+.free-box.on-floor {
+  position: absolute;
+  z-index: 3;
+  min-width: 88px;
+  box-shadow: var(--shadow);
+}
+.free-box-head { display: flex; gap: 6px; align-items: center; cursor: grab; }
+.free-box-head input { min-height: 32px; width: 8em; }
+.free-box.over, .cleaning-frame.over { outline: 3px solid var(--green); }
+.special-time-set { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.special-time-set label { display: flex; gap: 4px; align-items: center; }
+.print-support { margin-left: auto; font-weight: 700; }
+.print-area-people {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: repeat(3, auto);
+  gap: 0 4px;
+}
+.print-cleaning { border: 1px solid black; margin-top: 1mm; padding: 0.6mm 1mm; font-size: 7pt; display: flex; gap: 8px; }
+.print-floor.floor-canvas { min-height: 42mm; padding-bottom: 10mm; }
+.print-floor .free-box.on-floor { min-width: 16mm; font-size: 6.5pt; padding: 0.4mm; }
 .staff-zone { min-height: 48px; background: #f4f7f8; margin-top: 6px; }
 .zone-label { color: var(--muted); font-size: 0.85rem; }
 .add-area { min-height: 88px; }
@@ -644,6 +700,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 }
 .print-daily { display: flex; flex-wrap: wrap; gap: 0 3mm; font-size: 9pt; overflow-wrap: anywhere; }
 .print-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; border-bottom: 1.5px solid black; margin-bottom: 2mm; }
+.print-head .print-support { margin-left: auto; }
 .print-head h1 { font-size: 12pt; margin: 0; }
 .print-head p { margin: 0; font-size: 10pt; }
 .sample-mark { margin-left: auto; border: 1px solid black; padding: 0 6px; font-size: 9pt; }

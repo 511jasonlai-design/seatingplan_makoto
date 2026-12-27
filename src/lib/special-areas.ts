@@ -7,6 +7,8 @@ export const SPECIAL_AREAS: AreaTemplate[] = [
 
 export const MONITORING_AREA_ID = "area-monitoring";
 export const MEETING_AREA_ID = "area-meeting";
+export const CLEANING_AREA_ID = "area-cleaning";
+export const CLEANING_AREA: AreaTemplate = { id: CLEANING_AREA_ID, name: "施設内掃除" };
 
 const SPECIAL_IDS = new Set(SPECIAL_AREAS.map((area) => area.id));
 const SPECIAL_BY_ID = new Map(SPECIAL_AREAS.map((area) => [area.id, area]));
@@ -14,6 +16,14 @@ const SPECIAL_BY_NAME = new Map(SPECIAL_AREAS.map((area) => [area.name, area]));
 
 export function isSpecialAreaId(id: string): boolean {
   return SPECIAL_IDS.has(id);
+}
+
+export function isCleaningAreaId(id: string): boolean {
+  return id === CLEANING_AREA_ID;
+}
+
+export function isFixedAreaId(id: string): boolean {
+  return isSpecialAreaId(id) || isCleaningAreaId(id);
 }
 
 export function isMonitoringAreaId(id: string): boolean {
@@ -25,6 +35,7 @@ export function isMonitoringPlace(place: string): boolean {
 }
 
 export function specialAreaName(id: string): string {
+  if (id === CLEANING_AREA_ID) return CLEANING_AREA.name;
   return SPECIAL_BY_ID.get(id)?.name ?? "";
 }
 
@@ -65,10 +76,35 @@ function matchSpecial(area: Pick<WorkArea, "id" | "name">): AreaTemplate | undef
   return SPECIAL_BY_ID.get(area.id) ?? SPECIAL_BY_NAME.get(area.name.trim());
 }
 
+function emptyCleaning(): WorkArea {
+  return {
+    id: CLEANING_AREA_ID,
+    name: CLEANING_AREA.name,
+    workType: "",
+    tanto: "",
+    people: [],
+    staff: [],
+  };
+}
+
 export function ensureSpecialAreas(areas: WorkArea[] | null | undefined): WorkArea[] {
   const regular: WorkArea[] = [];
   const found = new Map<string, WorkArea>();
+  let cleaning: WorkArea | null = null;
   for (const area of areas ?? []) {
+    if (area.id === CLEANING_AREA_ID || area.name.trim() === CLEANING_AREA.name) {
+      const normalized: WorkArea = {
+        ...area,
+        id: CLEANING_AREA_ID,
+        name: CLEANING_AREA.name,
+        workType: area.workType ?? "",
+        tanto: area.tanto ?? "",
+        people: Array.isArray(area.people) ? area.people : [],
+        staff: Array.isArray(area.staff) ? area.staff : [],
+      };
+      cleaning = cleaning ? mergeArea(cleaning, normalized) : normalized;
+      continue;
+    }
     const special = matchSpecial(area);
     if (!special) {
       regular.push(area);
@@ -86,14 +122,14 @@ export function ensureSpecialAreas(areas: WorkArea[] | null | undefined): WorkAr
     const previous = found.get(special.id);
     found.set(special.id, previous ? mergeArea(previous, normalized) : normalized);
   }
-  return [...regular, ...SPECIAL_AREAS.map((item) => found.get(item.id) ?? emptySpecial(item.id))];
+  return [...regular, ...SPECIAL_AREAS.map((item) => found.get(item.id) ?? emptySpecial(item.id)), cleaning ?? emptyCleaning()];
 }
 
 export function ensureSettingsAreas(areas: AreaTemplate[] | null | undefined): AreaTemplate[] {
   const regular: AreaTemplate[] = [];
   for (const area of areas ?? []) {
     const special = SPECIAL_BY_ID.get(area.id) ?? SPECIAL_BY_NAME.get(area.name.trim());
-    if (special) continue;
+    if (special || area.id === CLEANING_AREA_ID || area.name.trim() === CLEANING_AREA.name) continue;
     regular.push(area);
   }
   return [...regular, ...SPECIAL_AREAS.map((area) => ({ ...area }))];
@@ -108,7 +144,11 @@ export function ensureSettingsSpecialAreas(settings: Settings): Settings {
 }
 
 export function regularAreas(areas: WorkArea[]): WorkArea[] {
-  return areas.filter((area) => !isSpecialAreaId(area.id));
+  return areas.filter((area) => !isFixedAreaId(area.id) && area.free !== true && !area.id.startsWith("free-"));
+}
+
+export function cleaningAreaOf(areas: WorkArea[]): WorkArea {
+  return areas.find((area) => isCleaningAreaId(area.id)) ?? emptyCleaning();
 }
 
 export function specialAreasOf(areas: WorkArea[]): WorkArea[] {

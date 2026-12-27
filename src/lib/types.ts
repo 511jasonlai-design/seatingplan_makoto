@@ -70,6 +70,13 @@ export type WorkArea = {
   tanto: string;
   people: TimedPerson[];
   staff: TimedPerson[];
+  // Free-placement box: work name + user, dropped onto blank floor space.
+  free?: boolean;
+  x?: number | null;
+  y?: number | null;
+  // Optional activity window in quarter-hour units. Used by monitoring.
+  timeStart?: number | null;
+  timeEnd?: number | null;
 };
 
 export type SideNote = {

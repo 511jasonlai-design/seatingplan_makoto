@@ -3,7 +3,8 @@ import { coverage, firstSharedGap, isFullSpan, quarterCountFor, spanConflict, sp
 import { readSeatWorks } from "./seat-work";
 import { dutyBlockMessage, emptyDuties, readDuties } from "./duties";
 import { noteHasContent } from "./note-text";
-import { ensureSlotSpecialAreas, ensureSpecialAreas, isMonitoringAreaId, isSpecialAreaId, MONITORING_AREA_ID } from "./special-areas";
+import { OFFSITE_PEOPLE_LIMIT, isFreeBox } from "./free-boxes";
+import { ensureSlotSpecialAreas, ensureSpecialAreas, isCleaningAreaId, isFixedAreaId, isMonitoringAreaId, isSpecialAreaId, MONITORING_AREA_ID } from "./special-areas";
 import type {
   PersonRef,
   PlaceTarget,
@@ -253,6 +254,19 @@ export function movePerson(slot: SlotState, person: PersonRef, to: Placement): S
   if ((target.type === "area-people" || target.type === "area-staff") && !areaById(slot, target.areaId)) {
     return slot;
   }
+  if (target.type === "area-people") {
+    const area = areaById(slot, target.areaId);
+    if (area && isFreeBox(area) && area.people.some((row) => row.id !== person.id)) return slot;
+    if (
+      area &&
+      !isFreeBox(area) &&
+      !isFixedAreaId(area.id) &&
+      area.people.filter((row) => row.kind !== "staff").length >= OFFSITE_PEOPLE_LIMIT &&
+      !area.people.some((row) => row.id === person.id)
+    ) {
+      return slot;
+    }
+  }
 
   const next = clone(slot);
   const monitoringTarget = (target.type === "area-people" || target.type === "area-staff") && isMonitoringAreaId(target.areaId);
@@ -406,6 +420,21 @@ export function assignPerson(
   if ((place.type === "area-people" || place.type === "area-staff") && !areaById(slot, place.areaId)) {
     return { slot, error: "作業場所が見つかりません。" };
   }
+  if (place.type === "area-people") {
+    const area = areaById(slot, place.areaId);
+    if (area && isFreeBox(area) && area.people.some((person) => person.id !== person.id) && !area.people.some((person) => person.id === person.id)) {
+      return { slot, error: "自由配置の枠には1人だけ置けます。" };
+    }
+    if (
+      area &&
+      !isFreeBox(area) &&
+      !isFixedAreaId(area.id) &&
+      area.people.filter((row) => row.kind !== "staff").length >= OFFSITE_PEOPLE_LIMIT &&
+      !area.people.some((row) => row.id === person.id)
+    ) {
+      return { slot, error: "施設外の作業場所は6人までです。" };
+    }
+  }
   if (monitoring) {
     if (empty) return addSpan(slot, person, place, 0, count, tables);
     const gap = firstSharedGap([], spans, count);
@@ -551,7 +580,7 @@ export function emptySlot(settings: Settings, previous?: SlotState | null, quart
   for (const table of settings.tables) {
     for (const seat of table.seats) seats[seatKey(table.id, seat)] = [];
   }
-  const areaSource = previous?.areas?.length
+  const areaSource: WorkArea[] = previous?.areas?.length
     ? previous.areas
     : settings.areas.map((area) => ({ id: area.id, name: area.name, tanto: "", people: [], staff: [] }));
   const noteSource = previous?.notes?.length
@@ -566,6 +595,8 @@ export function emptySlot(settings: Settings, previous?: SlotState | null, quart
       tanto: "",
       people: [],
       staff: [],
+      ...(isFreeBox(area) ? { free: true, x: area.x ?? null, y: area.y ?? null } : {}),
+      ...(area.timeStart != null || area.timeEnd != null ? { timeStart: area.timeStart ?? null, timeEnd: area.timeEnd ?? null } : {}),
     })),
     staffOnDuty: previous ? clone(previous.staffOnDuty) : [],
     duties: emptyDuties(),
@@ -592,6 +623,13 @@ export function alignSlot(raw: Partial<SlotState> | null | undefined, settings: 
         tanto: typeof area.tanto === "string" ? area.tanto : "",
         people: readTimed(area.people, quarterCount),
         staff: readTimed(area.staff, quarterCount),
+        ...(isFreeBox(area) ? { free: true as const, x: typeof area.x === "number" ? area.x : null, y: typeof area.y === "number" ? area.y : null } : {}),
+        ...(area.timeStart != null || area.timeEnd != null
+          ? {
+              timeStart: Number.isInteger(area.timeStart) ? area.timeStart : null,
+              timeEnd: Number.isInteger(area.timeEnd) ? area.timeEnd : null,
+            }
+          : {}),
       })),
     );
   } else {
@@ -749,7 +787,7 @@ export function slotHasPlacements(slot: SlotState): boolean {
 }
 
 function isSpecialAreaLabel(id: string) {
-  return isSpecialAreaId(id);
+  return isSpecialAreaId(id) || isCleaningAreaId(id);
 }
 
 function withSpan(label: string, person: TimedPerson, times: string[] | undefined, count: number): string {

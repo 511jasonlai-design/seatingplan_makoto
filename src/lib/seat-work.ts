@@ -22,6 +22,7 @@ export type TableWorkView = {
   pattern: TableWorkPattern;
   kinds: number;
   heading: string;
+  headingNames: string[];
   bands: WorkBand[];
   legend: WorkBand[];
   unsetSeats: number[];
@@ -186,16 +187,16 @@ export function tableWorkView(table: TableConfig, seatWorks: SeatWorkMap | undef
   const allUnset = unsetSeats.length === table.seats.length;
   const allSame = kinds === 1 && unsetSeats.length === 0;
   if (allUnset) {
-    return { pattern: "D", kinds: 0, heading: "未設定", bands: [], legend: [], unsetSeats };
+    return { pattern: "D", kinds: 0, heading: "", headingNames: [], bands: [], legend: [], unsetSeats };
   }
   if (allSame) {
     const workId = uniqueIds[0];
-    const mark = workMark(works, workId);
     const name = workName(works, workId);
     return {
       pattern: "A",
       kinds: 1,
-      heading: `${mark?.symbol ?? ""} ${name}`.trim(),
+      heading: name,
+      headingNames: name ? [name] : [],
       bands: [],
       legend: [{ workId, seats: [...table.seats] }],
       unsetSeats,
@@ -221,11 +222,23 @@ export function tableWorkView(table: TableConfig, seatWorks: SeatWorkMap | undef
     legendMap.set(workId, list);
   }
   const legend: WorkBand[] = [...legendMap.entries()].map(([workId, seats]) => ({ workId, seats }));
-  const heading = unsetSeats.length > 0 && kinds > 0 ? `${kinds}種類・未設定あり` : `${Math.max(kinds, 1)}種類`;
+  const headingNames = uniqueIds.map((workId) => workName(works, workId)).filter(Boolean);
+  const heading = headingNames.join(" ");
   if (uniform) {
-    return { pattern: "B", kinds, heading, bands, legend, unsetSeats };
+    return { pattern: "B", kinds, heading, headingNames, bands, legend, unsetSeats };
   }
-  return { pattern: "C", kinds, heading, bands: [], legend, unsetSeats };
+  return { pattern: "C", kinds, heading, headingNames, bands: [], legend, unsetSeats };
+}
+
+export function shortenWorkName(name: string): string {
+  const trimmed = name.trim();
+  return trimmed ? trimmed[0] : "";
+}
+
+export function fitWorkNames(names: string[], budget: number): string[] {
+  const full = names.join(" ");
+  if (full.length <= budget) return names;
+  return names.map(shortenWorkName).filter(Boolean);
 }
 
 export function summarizeSeatWorks(

@@ -6,12 +6,15 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/lib/client";
 import { addIsoDays, formatJaDate, formatJaTime, isIsoDate, todayTokyo, weekdayLabels, weekdayMon1 } from "@/lib/dates";
 import { newId, personLabel } from "@/lib/people";
+import { areaStaffBeside, shortNameMap, shownName, slotDisplayPeople } from "@/lib/display-name";
+import { showCleaningFrame } from "@/lib/cleaning";
+import { emptyFreeBox, freeBoxesOf, FREE_BOX_LIMIT, unplacedFreeBoxes } from "@/lib/free-boxes";
 import { isFullSpan, slotTimes, spanLabel } from "@/lib/quarter";
 import { DAILY_ROLES, UNASSIGNED_KEY, dutyOptions, isDailyLabel, resolveDailyDuties, type DailyDuties } from "@/lib/daily-duties";
 import { DUTY_ROLES, dutyLabel, dutyRoleOf, emptyDuties } from "@/lib/duties";
 import { assignSeatWorks, workIdFromChoice, type SeatWorkMap } from "@/lib/seat-work";
 import { displayNoteLabel, hydrateSlotsNotes, noteStaff } from "@/lib/note-text";
-import { isSpecialAreaId, regularAreas, specialAreasOf } from "@/lib/special-areas";
+import { cleaningAreaOf, isSpecialAreaId, regularAreas, specialAreasOf } from "@/lib/special-areas";
 import {
   addTemporaryToSlots,
   applyTemporaryToSlots,
@@ -654,6 +657,16 @@ export function BoardApp() {
   const here = workAssignments({ [slotId]: slot });
   const workAreas = regularAreas(slot.areas);
   const fixedAreas = specialAreasOf(slot.areas);
+  const freeBoxes = freeBoxesOf(slot.areas);
+  const trayBoxes = unplacedFreeBoxes(slot.areas);
+  const cleaningArea = cleaningAreaOf(slot.areas);
+  const cleaningVisible = showCleaningFrame(locationId, slotLabel);
+  const displayNames = shortNameMap([
+    ...slotDisplayPeople(slot),
+    { id: daily.support.id, name: daily.support.name },
+    { id: daily.key.id, name: daily.key.name },
+  ]);
+  const nameOf = (person: { id: string; name: string }) => shownName(person, displayNames);
   const scheduled = scheduledUserIds(schedule, weekdayMon1(date));
   const temporarySet = new Set(temporaryIds);
   const attendingIds = new Set(slot.attendance.map((person) => person.id));
@@ -678,6 +691,45 @@ export function BoardApp() {
       return setNotice("保存完了後にもう一度印刷してください。");
     }
     router.push(`/print?date=${date}`);
+  }
+
+  function startFreeBoxDrag(event: React.PointerEvent, boxId: string) {
+    if (event.button !== 0 || conflictRef.current) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button, input, textarea, select, a")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const pointerId = event.pointerId;
+    function finish(ev: PointerEvent) {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      const canvas = document.querySelector<HTMLElement>("[data-floor-canvas]");
+      const id = slotIdRef.current;
+      const current = id ? slotsRef.current[id] : undefined;
+      if (!current) return;
+      const draft = clone(current);
+      const box = draft.areas.find((area) => area.id === boxId);
+      if (!box) return;
+      if (!canvas) {
+        box.x = null;
+        box.y = null;
+        replaceSlot(draft, true);
+        return;
+      }
+      const rect = canvas.getBoundingClientRect();
+      const inside = ev.clientX >= rect.left && ev.clientX <= rect.right && ev.clientY >= rect.top && ev.clientY <= rect.bottom;
+      if (!inside) {
+        box.x = null;
+        box.y = null;
+      } else {
+        box.x = Math.min(100, Math.max(0, ((ev.clientX - rect.left) / rect.width) * 100));
+        box.y = Math.min(100, Math.max(0, ((ev.clientY - rect.top) / rect.height) * 100));
+      }
+      replaceSlot(draft, true);
+    }
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
   }
 
   function patchSlot(recipe: (draft: SlotState) => void, recordUndo = false) {
@@ -791,7 +843,7 @@ export function BoardApp() {
 
       <section className="daily-duties" aria-label="全時間帯共通の担当">
         <strong>全時間帯共通</strong>
-        {DAILY_ROLES.map((role) => {
+        {DAILY_ROLES.filter((role) => role.id !== "support").map((role) => {
           const selected = daily[role.id];
           const canClear = role.id === "key";
           const blank = canClear && selected.id === UNASSIGNED_KEY.id;
@@ -822,6 +874,34 @@ export function BoardApp() {
             </label>
           );
         })}
+        {(() => {
+          const role = DAILY_ROLES.find((item) => item.id === "support")!;
+          const selected = daily[role.id];
+          const missing = !options.some((p) => p.id === selected.id);
+          return (
+            <label className="daily-support">
+              {role.label}
+              <select
+                aria-label={role.label}
+                value={selected.id}
+                disabled={conflict}
+                onChange={(event) => {
+                  const person = options.find((p) => p.id === event.target.value);
+                  if (!person) return;
+                  const next = { ...daily, [role.id]: person };
+                  if (replaceDay({ ...slotsRef.current }, temporaryRef.current, true, next)) void flush(false);
+                }}
+              >
+                {missing && <option disabled value={selected.id}>{selected.name}</option>}
+                {options.map((person, index) => (
+                  <option key={person.id} value={person.id}>
+                    {person.id === selected.id ? selected.name : person.name}{index === 0 && person.id ? "（管理者）" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        })()}
         {DAILY_ROLES.some((role) => daily[role.id].id === "legacy:review") && (
           <span role="status">以前のメモから特定できません。担当者を選んでください。</span>
         )}
@@ -855,6 +935,7 @@ export function BoardApp() {
           <li>右上の受入・サポート・送迎は職員だけを選べます。ここに入った職員は、その時間にほかの席・作業・担当へ置けません。外すとまた配置できます。</li>
           <li>右上は左が職員の担当、右がメモです。担当もメモも「＋ 職員」から職員を選びます。メモには複数の職員を入れられます。受入・サポート・送迎の制限はメモには付きません。以前の自由記述は消さず、欄の下に残します。既定の送迎メモの保存名は送迎のままです。＋ メモ欄を追加すると、欄を増やせます。</li>
           <li>座席の作業は「割り当てる」から始めます。席を押すか座席番号を選び、作業を指定して「座席表に反映」します。作業は席に付き、利用者を別の席へ移しても残ります。「終了」すると、いつもの配置に戻ります。</li>
+          <li>席のない場所へ置くときは「自由配置を追加」します。作業名と利用者を入れ、枠をフロアの空きへドラッグします。枠には時間・作業・利用者名が残ります。</li>
         </ul>
       </details>
 
@@ -913,11 +994,12 @@ export function BoardApp() {
           <div className="board-top">
             <p className="duty-line">
               <span>当番</span>
-              {slot.staffOnDuty.length === 0 ? "未選択" : slot.staffOnDuty.map((person) => person.name).join("、")}
+              {slot.staffOnDuty.length === 0 ? "未選択" : slot.staffOnDuty.map((person) => nameOf(person)).join("、")}
             </p>
             <SlotDuties
               slot={slot}
               staff={[...staff.map(rowToRef), ...slot.staffOnDuty.filter((person) => !staff.some((item) => item.id === person.id))]}
+              nameOf={nameOf}
               onAdd={(role, person) => {
                 const result = assignDuty(slot, role, person);
                 if (result.error) setNotice(result.error);
@@ -981,12 +1063,151 @@ export function BoardApp() {
               displayMode={workDisplay}
               pickMode={seatAssignMode}
               pickedSeats={selectedSeats}
+              freeBoxes={freeBoxes}
+              nameOf={nameOf}
+              onFreeBoxPointerDown={(event, boxId) => startFreeBoxDrag(event, boxId)}
               onSeatPick={(seat) =>
                 setSelectedSeats((current) => (current.includes(seat) ? current.filter((item) => item !== seat) : [...current, seat].sort((a, b) => a - b)))
               }
               onPointerDown={bind}
             />
           </div>
+
+          <section className="free-tray" aria-label="自由配置">
+            <div className="free-tray-head">
+              <h2>自由配置</h2>
+              <button
+                type="button"
+                className="btn small"
+                disabled={freeBoxes.length >= FREE_BOX_LIMIT}
+                onClick={() =>
+                  patchSlot((draft) => {
+                    if (freeBoxesOf(draft.areas).length >= FREE_BOX_LIMIT) return;
+                    draft.areas = [
+                      ...regularAreas(draft.areas),
+                      ...freeBoxesOf(draft.areas),
+                      emptyFreeBox(newId("free")),
+                      ...specialAreasOf(draft.areas),
+                      cleaningAreaOf(draft.areas),
+                    ];
+                  }, true)
+                }
+              >
+                自由配置を追加
+              </button>
+            </div>
+            <p className="muted">席のない場所へ置く枠です。作業名と利用者を入れ、枠をフロアの空きへドラッグします。</p>
+            <div className="free-tray-list">
+              {trayBoxes.map((box) => (
+                <article
+                  key={box.id}
+                  className={overId === `area-people:${box.id}` ? "free-box over" : "free-box"}
+                  data-drop={`area-people:${box.id}`}
+                >
+                  <header className="free-box-head" onPointerDown={(event) => startFreeBoxDrag(event, box.id)}>
+                    <input
+                      className="text"
+                      value={box.name}
+                      maxLength={40}
+                      aria-label="自由配置の作業名"
+                      onChange={(event) =>
+                        patchSlot((draft) => {
+                          const found = draft.areas.find((item) => item.id === box.id);
+                          if (found) found.name = event.target.value.slice(0, 40);
+                        })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() =>
+                        patchSlot((draft) => {
+                          const removed = draft.areas.find((item) => item.id === box.id);
+                          draft.areas = draft.areas.filter((item) => item.id !== box.id);
+                          if (!removed) return;
+                          for (const person of removed.people) {
+                            if (person.kind !== "staff" && !draft.attendance.some((item) => item.id === person.id)) {
+                              draft.attendance.push({ id: person.id, name: person.name, number: person.number, kind: person.kind });
+                            }
+                          }
+                        }, true)
+                      }
+                    >
+                      削除
+                    </button>
+                  </header>
+                  {box.people.map((person) => (
+                    <PersonChip
+                      key={`${person.id}-${person.start}`}
+                      person={person}
+                      displayName={nameOf(person)}
+                      selected={selected?.id === person.id}
+                      onPointerDown={bind}
+                      drag={{ kind: "placed", place: { type: "area-people", areaId: box.id }, start: person.start, end: person.end }}
+                      extra={shortLabel(person, slot.quarterCount, times)}
+                    />
+                  ))}
+                  {box.people.length === 0 && <span className="muted">利用者をドロップ</span>}
+                </article>
+              ))}
+              {freeBoxes.filter((box) => box.x != null && box.y != null).map((box) => (
+                <article key={`placed-${box.id}`} className="free-box placed-note">
+                  <header className="free-box-head" onPointerDown={(event) => startFreeBoxDrag(event, box.id)}>
+                    <input
+                      className="text"
+                      value={box.name}
+                      maxLength={40}
+                      aria-label="自由配置の作業名"
+                      onChange={(event) =>
+                        patchSlot((draft) => {
+                          const found = draft.areas.find((item) => item.id === box.id);
+                          if (found) found.name = event.target.value.slice(0, 40);
+                        })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() =>
+                        patchSlot((draft) => {
+                          const found = draft.areas.find((item) => item.id === box.id);
+                          if (found) {
+                            found.x = null;
+                            found.y = null;
+                          }
+                        }, true)
+                      }
+                    >
+                      枠へ戻す
+                    </button>
+                  </header>
+                  <span>{box.people[0] ? nameOf(box.people[0]) : "利用者未設定"}</span>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          {cleaningVisible && (
+            <article className="cleaning-frame" aria-label="施設内掃除" data-drop={`area-people:${cleaningArea.id}`}>
+              <h2>施設内掃除</h2>
+              <p className="muted">15:00-15:30 の松前だけ、特定の利用者を入れます。</p>
+              <div className={overId === `area-people:${cleaningArea.id}` ? "people-zone over" : "people-zone"}>
+                {cleaningArea.people.map((person) => (
+                  <PersonChip
+                    key={`${person.id}-${person.start}`}
+                    person={person}
+                    displayName={nameOf(person)}
+                    selected={selected?.id === person.id}
+                    temporary={markedTemporary(person)}
+                    onPointerDown={bind}
+                    drag={{ kind: "placed", place: { type: "area-people", areaId: cleaningArea.id }, start: person.start, end: person.end }}
+                    extra={alwaysTimeLabel(person, times)}
+                  />
+                ))}
+                {cleaningArea.people.length === 0 && <span className="muted">掃除する利用者をドロップ</span>}
+              </div>
+            </article>
+          )}
 
           <div className="areas">
             {workAreas.map((area, index) => (
@@ -998,6 +1219,8 @@ export function BoardApp() {
                 times={times}
                 count={slot.quarterCount}
                 onPointerDown={bind}
+                nameOf={nameOf}
+                contextNames={slotDisplayPeople(slot).map((person) => person.name)}
                 onChange={(patch) =>
                   patchSlot((draft) => {
                     const found = draft.areas.find((item) => item.id === area.id);
@@ -1015,7 +1238,7 @@ export function BoardApp() {
                     if (from < 0 || to < 0 || to >= regular.length) return;
                     const [item] = regular.splice(from, 1);
                     regular.splice(to, 0, item);
-                    draft.areas = [...regular, ...specialAreasOf(draft.areas)];
+                    draft.areas = [...regular, ...freeBoxesOf(draft.areas), ...specialAreasOf(draft.areas), cleaningAreaOf(draft.areas)];
                   }, true)
                 }
                 onRemove={() => {
@@ -1062,7 +1285,9 @@ export function BoardApp() {
                       people: [],
                       staff: [],
                     },
+                    ...freeBoxesOf(draft.areas),
                     ...specialAreasOf(draft.areas),
+                    cleaningAreaOf(draft.areas),
                   ];
                 }, true)
               }
@@ -1082,7 +1307,17 @@ export function BoardApp() {
                 count={slot.quarterCount}
                 temporaryIds={temporarySet}
                 markedTemporary={markedTemporary}
+                nameOf={nameOf}
                 onPointerDown={bind}
+                onTime={(timeStart, timeEnd) =>
+                  patchSlot((draft) => {
+                    const found = draft.areas.find((item) => item.id === area.id);
+                    if (found) {
+                      found.timeStart = timeStart;
+                      found.timeEnd = timeEnd;
+                    }
+                  }, true)
+                }
                 onTanto={(tanto) =>
                   patchSlot((draft) => {
                     const found = draft.areas.find((item) => item.id === area.id);
@@ -1154,6 +1389,7 @@ export function BoardApp() {
                   {...attendanceWork(here, other, person.id)}
                   key={person.id}
                   person={person}
+                  displayName={nameOf(person)}
                   selected={selected?.id === person.id}
                   onPointerDown={bind}
                   temporary={markedTemporary(person)}
@@ -1176,6 +1412,7 @@ export function BoardApp() {
                   {...attendanceWork(here, other, person.id)}
                   key={person.id}
                   person={person}
+                  displayName={nameOf(person)}
                   selected={selected?.id === person.id}
                   onPointerDown={bind}
                   extra={locationLabel(slot, person.id, settings.tables, times)}
@@ -1195,6 +1432,7 @@ export function BoardApp() {
                   {...attendanceWork(here, other, person.id)}
                   key={person.id}
                   person={person}
+                  displayName={nameOf(person)}
                   selected={selected?.id === person.id}
                   onPointerDown={bind}
                   extra={locationLabel(slot, person.id, settings.tables, times)}
@@ -1244,6 +1482,7 @@ export function BoardApp() {
                 <PersonChip
                   key={person.id}
                   person={person}
+                  displayName={nameOf(person)}
                   selected={selected?.id === person.id}
                   onPointerDown={bind}
                   extra={dutyRoleOf(slot, person.id) ? dutyLabel(dutyRoleOf(slot, person.id)!) : locationLabel(slot, person.id, settings.tables, times)}
@@ -1282,11 +1521,11 @@ export function BoardApp() {
       </div>
 
       {selected && (
-        <p className="armed-hint">「{personLabel(selected)}」の配置先をタップしてください。同じ名前をもう一度押すと解除します。</p>
+        <p className="armed-hint">「{nameOf(selected)}」の配置先をタップしてください。同じ名前をもう一度押すと解除します。</p>
       )}
       {ghost && (
         <div className="ghost" style={{ left: ghost.x, top: ghost.y }}>
-          {personLabel(ghost.person)}
+          {nameOf(ghost.person)}
         </div>
       )}
       {picker === "users" && (
@@ -1372,6 +1611,7 @@ export function BoardApp() {
 function SlotDuties({
   slot,
   staff,
+  nameOf,
   onAdd,
   onRemove,
   onNoteLabel,
@@ -1383,6 +1623,7 @@ function SlotDuties({
 }: {
   slot: SlotState;
   staff: PersonRef[];
+  nameOf: (person: { id: string; name: string }) => string;
   onAdd: (role: DutyRole, person: PersonRef) => void;
   onRemove: (role: DutyRole, id: string) => void;
   onNoteLabel: (id: string, label: string) => void;
@@ -1409,7 +1650,7 @@ function SlotDuties({
               <div className="slot-duty-people">
                 {duties[role.id].map((person) => (
                   <span key={person.id} className="slot-duty-person">
-                    {person.name}
+                    {nameOf(person)}
                     <button type="button" className="icon-btn" aria-label={`${person.name}を${role.label}から外す`} onClick={() => onRemove(role.id, person.id)}>
                       ×
                     </button>
@@ -1472,7 +1713,7 @@ function SlotDuties({
               <div className="slot-duty-people">
                 {chosen.map((person) => (
                   <span key={person.id} className="slot-duty-person">
-                    {person.name}
+                    {nameOf(person)}
                     <button
                       type="button"
                       className="icon-btn"
@@ -1549,6 +1790,9 @@ function alwaysTimeLabel(person: TimedPerson, times: string[]) {
 }
 
 function activityTimeLabel(area: WorkArea, times: string[], count: number) {
+  if (area.timeStart != null && area.timeEnd != null && area.timeEnd > area.timeStart) {
+    return spanLabel(times, area.timeStart, area.timeEnd);
+  }
   const rows = [...area.people, ...area.staff];
   if (rows.length === 0) return spanLabel(times, 0, count);
   const start = Math.min(...rows.map((person) => person.start));
@@ -1587,6 +1831,7 @@ function PersonChip({
   mixed,
   otherType,
   person,
+  displayName,
   selected,
   extra,
   drag,
@@ -1596,6 +1841,7 @@ function PersonChip({
   removeLabel = "外す",
 }: {
   person: PersonRef;
+  displayName?: string;
   selected: boolean;
   extra?: string;
   drag?: DragPerson["drag"];
@@ -1626,7 +1872,7 @@ function PersonChip({
       data-person-id={person.id}
       onPointerDown={(event) => onPointerDown(event, dragPerson)}
     >
-      <span className="chip-name">{personLabel(person)}</span>
+      <span className="chip-name">{displayName ?? person.name}</span>
       {temporary && <em className="tag">臨時</em>}
       {otherType && <small>{mixed ? "要修正：就労と支援が重複" : `別時間に${otherType}`}</small>}
       {extra && extra !== "未配置" && <span className="chip-loc">{extra}</span>}
@@ -1647,8 +1893,10 @@ function SpecialAreaBox({
   count,
   temporaryIds,
   markedTemporary,
+  nameOf,
   onPointerDown,
   onTanto,
+  onTime,
 }: {
   area: WorkArea;
   overId: string | null;
@@ -1657,22 +1905,61 @@ function SpecialAreaBox({
   count: number;
   temporaryIds: Set<string>;
   markedTemporary: (person: PersonRef) => boolean;
+  nameOf: (person: { id: string; name: string }) => string;
   onPointerDown: (event: React.PointerEvent, person: DragPerson | null) => void;
   onTanto: (tanto: string) => void;
+  onTime: (timeStart: number | null, timeEnd: number | null) => void;
 }) {
   const peopleId = `area-people:${area.id}`;
   const staffId = `area-staff:${area.id}`;
   const tantoId = `tanto:${area.id}`;
+  const monitoring = area.id === "area-monitoring";
   const showTanto = area.id !== "area-meeting";
   const activityTime = activityTimeLabel(area, times, count);
   return (
     <article className={`special-box special-${area.id}`} aria-label={area.name}>
       <h3>{area.name}</h3>
       {activityTime && <p className="special-time">{activityTime}</p>}
+      {monitoring && (
+        <div className="special-time-set">
+          <label>
+            開始
+            <select
+              aria-label="モニタリングの開始"
+              value={area.timeStart ?? 0}
+              onChange={(event) => {
+                const start = Number(event.target.value);
+                const end = Math.max(area.timeEnd ?? count, start + 1);
+                onTime(start, Math.min(end, count));
+              }}
+            >
+              {times.slice(0, -1).map((time, index) => (
+                <option key={time} value={index}>{time}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            終了
+            <select
+              aria-label="モニタリングの終了"
+              value={area.timeEnd ?? count}
+              onChange={(event) => {
+                const end = Number(event.target.value);
+                const start = Math.min(area.timeStart ?? 0, end - 1);
+                onTime(Math.max(start, 0), end);
+              }}
+            >
+              {times.slice(1).map((time, index) => (
+                <option key={time} value={index + 1}>{time}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
       <p className="muted">固定の場所です。名前の変更・移動・削除はできません。</p>
       {showTanto && (
         <label className="tanto">
-          担当
+          {monitoring ? "外部の人" : "担当"}
           <input
             data-drop={tantoId}
             className={overId === tantoId ? "over" : ""}
@@ -1687,6 +1974,7 @@ function SpecialAreaBox({
           <PersonChip
             key={`${person.id}-${person.start}`}
             person={person}
+            displayName={nameOf(person)}
             selected={selectedId === person.id}
             temporary={markedTemporary(person)}
             onPointerDown={onPointerDown}
@@ -1702,6 +1990,7 @@ function SpecialAreaBox({
           <PersonChip
             key={`${person.id}-${person.start}`}
             person={person}
+            displayName={nameOf(person)}
             selected={selectedId === person.id}
             onPointerDown={onPointerDown}
             drag={{ kind: "placed", place: { type: "area-staff", areaId: area.id }, start: person.start, end: person.end }}
@@ -1721,6 +2010,8 @@ function AreaCard({
   count,
   canUp,
   canDown,
+  nameOf,
+  contextNames,
   onPointerDown,
   onChange,
   onMove,
@@ -1733,6 +2024,8 @@ function AreaCard({
   count: number;
   canUp: boolean;
   canDown: boolean;
+  nameOf: (person: { id: string; name: string }) => string;
+  contextNames: string[];
   onPointerDown: (event: React.PointerEvent, person: DragPerson | null) => void;
   onChange: (patch: Partial<Pick<WorkArea, "name" | "tanto" | "workType">>) => void;
   onMove: (dir: -1 | 1) => void;
@@ -1741,8 +2034,13 @@ function AreaCard({
   const peopleId = `area-people:${area.id}`;
   const staffId = `area-staff:${area.id}`;
   const tantoId = `tanto:${area.id}`;
+  const staffBeside = areaStaffBeside(area, nameOf, contextNames);
   return (
     <article className="area-card">
+      <div className="area-title-row">
+        <strong>{areaLabel(area)}</strong>
+        {staffBeside && <span className="area-staff-beside">{staffBeside}</span>}
+      </div>
       <div className="company-fields">
         <label>
           就労先企業
@@ -1778,11 +2076,12 @@ function AreaCard({
           onChange={(event) => onChange({ tanto: event.target.value })}
         />
       </label>
-      <div className={overId === peopleId ? "people-zone over" : "people-zone"} data-drop={peopleId}>
+      <div className={overId === peopleId ? "people-zone offsite-people over" : "people-zone offsite-people"} data-drop={peopleId}>
         {area.people.map((person) => (
           <PersonChip
             key={`${person.id}-${person.start}`}
             person={person}
+            displayName={nameOf(person)}
             workType={person.kind === "staff" ? undefined : area.workType}
             selected={selectedId === person.id}
             onPointerDown={onPointerDown}
@@ -1798,6 +2097,7 @@ function AreaCard({
           <PersonChip
             key={`${person.id}-${person.start}`}
             person={person}
+            displayName={nameOf(person)}
             selected={selectedId === person.id}
             onPointerDown={onPointerDown}
             drag={{ kind: "placed", place: { type: "area-staff", areaId: area.id }, start: person.start, end: person.end }}
