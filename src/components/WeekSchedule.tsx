@@ -69,7 +69,7 @@ export function WeekSchedule() {
 
   return (
     <section className="panel">
-      <h2>曜日別スケジュール</h2>
+      <h2>利用者の曜日別スケジュール</h2>
       <p className="muted">
         {locationName}で、曜日と時間ごとに出勤する利用者を決めます。配置画面で、まだ保存していない日はこの予定が初期の出勤になります。土日と15:00-15:30は、ここで空なら手で選びます。
       </p>

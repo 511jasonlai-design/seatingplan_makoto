@@ -11,6 +11,8 @@ export type StaffDutyDay = {
   status: string;
   start: string;
   end: string;
+  // Exact weekday-slot membership when start/end alone would not round-trip.
+  slots?: string[];
 };
 
 export type StaffWeekDuty = Record<DutyWeekday, StaffDutyDay>;
@@ -73,11 +75,27 @@ export function normalizeDutyStatus(value: unknown): string {
 
 export function normalizeDutyDay(value: unknown): StaffDutyDay {
   const record = asRecord(value);
-  return {
+  const day: StaffDutyDay = {
     status: normalizeDutyStatus(record.status),
     start: normalizeDutyTime(record.start),
     end: normalizeDutyTime(record.end),
   };
+  const slots = normalizeDutySlots(record.slots);
+  if (slots) day.slots = slots;
+  return day;
+}
+
+export function normalizeDutySlots(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const ids: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const id = item.trim();
+    if (!id || id.length > 40 || ids.includes(id)) continue;
+    ids.push(id);
+    if (ids.length >= 24) break;
+  }
+  return ids.length > 0 ? ids : undefined;
 }
 
 export function normalizeWeekDuty(value: unknown): StaffWeekDuty {
