@@ -185,13 +185,13 @@ test("既存データは座席作業がなくても読め、卓単位の作業�
 test("作業別の座席一覧は席数で数え、配置人数とは別", () => {
   const seatWorks = assignSeatWorks(assignSeatWorks({}, [1, 2, 3, 4, 5, 6, 7, 8], pack), [13, 14], inspect);
   const summary = summarizeSeatWorks(settings.tables, seatWorks, works);
-  assert.equal(summary.total, 31);
+  assert.equal(summary.total, 24);
   assert.equal(summary.assigned, 10);
   assert.equal(summary.rows[0]?.label, "1〜8番");
   assert.equal(summary.rows[0]?.count, 8);
   assert.equal(summary.rows[1]?.label, "13・14番");
-  assert.equal(summary.unset.label, "9〜12、15〜31番");
-  assert.equal(summary.unset.count, 21);
+  assert.equal(summary.unset.label, "9〜12、15〜24番");
+  assert.equal(summary.unset.count, 14);
 });
 
 test("一部未設定の卓は未設定を見分けられる", () => {

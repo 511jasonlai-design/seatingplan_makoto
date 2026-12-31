@@ -18,8 +18,6 @@ export const defaultTables: TableConfig[] = [
   { id: "E", label: "E卓", cols: 2, seats: [19, 20], zone: "bottom" },
   { id: "F", label: "F卓", cols: 2, seats: [21, 22], zone: "bottom" },
   { id: "G", label: "G卓", cols: 2, seats: [23, 24], zone: "bottom" },
-  { id: "H", label: "H卓", cols: 2, seats: [25, 30, 26, 29, 27, 28], zone: "extra" },
-  { id: "J", label: "J卓", cols: 1, seats: [31], zone: "extra" },
 ];
 
 export const defaultAreas: AreaTemplate[] = [

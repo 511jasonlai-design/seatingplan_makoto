@@ -124,38 +124,40 @@ export function PrintApp() {
             const cleaningOnly = showCleaningFrame(locationId, item.label);
             const regularChartVisible = showRegularChartBoxes(locationId, item.label);
             return (
-              <section key={item.id} className="print-slot">
+              <section key={item.id} className="print-slot paper-slot">
                 <div className="print-slot-head">
                   <strong>{item.label}</strong>
                   <span>職員: {slot.staffOnDuty.map((person) => nameOf(person)).join("、") || "—"}</span>
-                  <span className="print-duties">
-                    {DUTY_ROLES.map((role) => {
-                      const people = (slot.duties ?? emptyDuties())[role.id];
-                      return (
-                        <span key={role.id}>
-                          {role.label}: {people.map((person) => nameOf(person)).join("、") || "—"}
-                        </span>
-                      );
-                    })}
-                    {notes.map((note) => (
-                      <span key={note.id}>
-                        {displayNoteLabel(note.label)}: {noteDisplayText(note)}
-                      </span>
-                    ))}
-                  </span>
                 </div>
                 {regularChartVisible && (
                   <>
-                    <FloorPlan
-                      tables={settings.tables}
-                      seats={slot.seats}
-                      times={times}
-                      mode="print"
-                      works={settings.works}
-                      seatWorks={slot.seatWorks ?? {}}
-                      freeBoxes={freeBoxesOf(slot.areas)}
-                      nameOf={nameOf}
-                    />
+                    <div className="paper-slot-main">
+                      <FloorPlan
+                        tables={settings.tables}
+                        seats={slot.seats}
+                        times={times}
+                        mode="print"
+                        works={settings.works}
+                        seatWorks={slot.seatWorks ?? {}}
+                        freeBoxes={freeBoxesOf(slot.areas)}
+                        nameOf={nameOf}
+                      />
+                      <aside className="print-side">
+                        {DUTY_ROLES.map((role) => {
+                          const people = (slot.duties ?? emptyDuties())[role.id];
+                          return (
+                            <span key={role.id}>
+                              {role.label}: {people.map((person) => nameOf(person)).join("、") || "—"}
+                            </span>
+                          );
+                        })}
+                        {notes.map((note) => (
+                          <span key={note.id}>
+                            {displayNoteLabel(note.label)}: {noteDisplayText(note)}
+                          </span>
+                        ))}
+                      </aside>
+                    </div>
                     <PrintSeatWorks settings={settings} slot={slot} />
                   </>
                 )}
@@ -166,7 +168,7 @@ export function PrintApp() {
                   </div>
                 )}
                 {regularChartVisible && (
-                <div className="print-areas">
+                <div className="print-areas paper-areas">
                   {regularAreas(slot.areas).map((area) => {
                     const staffBeside = areaStaffBeside(area, nameOf, slotDisplayPeople(slot).map((person) => person.name));
                     return (

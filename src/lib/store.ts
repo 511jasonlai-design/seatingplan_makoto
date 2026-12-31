@@ -4,6 +4,13 @@ import { isIsoDate } from "./dates";
 import { allowBurst, MAX_DAY_RECORDS, MAX_PEOPLE } from "./limits";
 import { asBool, asNumber, asRecord } from "./json";
 import { newId } from "./people";
+import {
+  applyPaperChartLayout,
+  extraSeatNotice,
+  keepRecoveredPeople,
+  recoverRemovedSeatPlacements,
+  tablesEqual,
+} from "./paper-layout";
 import { parseRosterText } from "./parse-roster";
 import type { LocationId } from "./locations";
 import { ensureReady } from "./seed";
@@ -57,7 +64,18 @@ export async function loadSettings(
   const data = asRecord(rows[0].data);
   const settings = validateSettings(data);
   settings.demo = data.demo === true;
-  return { settings, version: asNumber(rows[0].version) };
+  const migrated = applyPaperChartLayout(settings);
+  const version = asNumber(rows[0].version);
+  if (tablesEqual(migrated.tables, settings.tables)) return { settings: migrated, version };
+  const payload = JSON.stringify({ ...migrated, demo: settings.demo });
+  const saved = await sql<{ version: unknown }>(
+    `update app_settings set data = $1::jsonb, version = version + 1, updated_at = now()
+     where space = $2 and location = $3 and version = $4
+     returning version`,
+    [payload, space, location, version],
+  );
+  if (saved.length === 0) return { settings: migrated, version };
+  return { settings: migrated, version: asNumber(saved[0].version) };
 }
 
 export async function saveSettings(
@@ -68,7 +86,7 @@ export async function saveSettings(
   force: boolean,
 ): Promise<{ version: number } | { conflict: true }> {
   const current = await loadSettings(space, location);
-  const next = validateSettings(input);
+  const next = applyPaperChartLayout(validateSettings(input));
   next.demo = current.settings.demo;
   if (!Object.hasOwn(asRecord(input), "managerStaffId")) next.managerStaffId = current.settings.managerStaffId;
   if (next.managerStaffId && next.managerStaffId !== current.settings.managerStaffId) {
@@ -316,10 +334,11 @@ export async function getDay(space: DataSpace, location: LocationId, date: strin
   slots: Record<string, unknown>;
   temporary: string[];
   dailyDuties?: DailyDuties;
+  extraSeatNotice?: string;
   updatedAt: string | null;
 }> {
   if (!isIsoDate(date)) throw new ValidationError("日付が正しくありません");
-  await ensureReady(space);
+  const { settings } = await loadSettings(space, location);
   const rows = await sql<{ data: unknown; version: unknown; updated_at: string | null }>(
     `select data, version, to_char(updated_at at time zone 'Asia/Tokyo', 'YYYY-MM-DD HH24:MI') as updated_at
      from day_records where space = $1 and location = $2 and day = $3::date`,
@@ -327,14 +346,35 @@ export async function getDay(space: DataSpace, location: LocationId, date: strin
   );
   if (rows.length === 0) return { date, version: 0, sample: false, slots: {}, temporary: [], updatedAt: null };
   const data = asRecord(rows[0].data);
-  const slots = readDaySlots(data, asNumber(rows[0].version));
+  const storedSlots = readDaySlots(data, asNumber(rows[0].version));
+  const previousRetired =
+    data.retiredExtraSeats && typeof data.retiredExtraSeats === "object"
+      ? (data.retiredExtraSeats as Record<string, Record<string, unknown>>)
+      : {};
+  const recovered = recoverRemovedSeatPlacements(storedSlots, settings.tables, previousRetired);
+  let version = asNumber(rows[0].version);
+  if (recovered.changed) {
+    const payload = JSON.stringify({
+      ...data,
+      slots: recovered.slots,
+      retiredExtraSeats: recovered.retiredExtraSeats,
+    });
+    const saved = await sql<{ version: unknown }>(
+      `update day_records set data = $1::jsonb, version = version + 1, updated_at = now()
+       where space = $2 and location = $3 and day = $4::date and version = $5
+       returning version`,
+      [payload, space, location, date, version],
+    );
+    if (saved.length > 0) version = asNumber(saved[0].version);
+  }
   return {
     date,
-    version: asNumber(rows[0].version),
+    version,
     sample: data.sample === true,
-    slots,
+    slots: recovered.slots,
     dailyDuties: data.dailyDuties as DailyDuties | undefined,
     temporary: Array.isArray(data.temporary) ? validateTemporary(data.temporary) : [],
+    extraSeatNotice: extraSeatNotice(recovered.moves) || undefined,
     updatedAt: rows[0].updated_at,
   };
 }
@@ -359,12 +399,21 @@ export async function saveDay(
   const sample = data.sample === true;
   const savedVersion = asNumber(existing[0]?.version);
   const storedSlots = readDaySlots(data, savedVersion);
-  const previous = existing.length ? materializeSlots(storedSlots, settings) : undefined;
+  const previousRetired =
+    data.retiredExtraSeats && typeof data.retiredExtraSeats === "object"
+      ? (data.retiredExtraSeats as Record<string, Record<string, unknown>>)
+      : {};
+  const recoveredStored = recoverRemovedSeatPlacements(storedSlots, settings.tables, previousRetired);
+  const previous = existing.length ? materializeSlots(recoveredStored.slots, settings) : undefined;
   const roster = await listPeople(space, location);
   const staff = roster
     .filter((person) => person.kind === "staff")
     .map((person) => ({ id: person.id, name: person.name, number: person.number, kind: "staff" as const }));
-  const slots = validateSlots(slotsInput, settings, previous, staff);
+  const incoming = keepRecoveredPeople(
+    slotsInput && typeof slotsInput === "object" ? (slotsInput as Record<string, unknown>) : {},
+    recoveredStored,
+  );
+  const slots = validateSlots(incoming, settings, previous, staff);
   const allowed = new Set(roster.filter((person) => person.kind === "user" && person.active).map((person) => person.id));
   const temporary = validateTemporary(temporaryInput === undefined ? data.temporary ?? [] : temporaryInput, allowed);
   const priorDuties = resolveDailyDuties({
@@ -372,7 +421,15 @@ export async function saveDay(
   }, settings, roster);
   const dailyDuties = validateDailyDuties(dailyDutiesInput, priorDuties, settings, roster);
   const retired = data.retired ?? retiredFields(storedSlots);
-  const payload = JSON.stringify({ sample, slots, temporary, dailyDuties, retired });
+  const retiredExtraSeats = recoveredStored.retiredExtraSeats;
+  const payload = JSON.stringify({
+    sample,
+    slots,
+    temporary,
+    dailyDuties,
+    retired,
+    ...(Object.keys(retiredExtraSeats).length > 0 ? { retiredExtraSeats } : {}),
+  });
   if (existing.length === 0) {
     if (!allowBurst(`day:${space}:${location}`, 30, 60_000)) {
       throw new ValidationError("新しい日付の保存が続いています。少し待ってからもう一度お試しください");

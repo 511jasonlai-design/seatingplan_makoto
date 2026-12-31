@@ -296,25 +296,48 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .floor-scroll { overflow-x: auto; padding-bottom: 6px; }
 .floor { display: flex; flex-direction: column; gap: 10px; }
 .floor-canvas { position: relative; min-height: 280px; padding: 8px 8px 72px; }
-.floor-body { display: flex; gap: 10px; align-items: flex-start; }
+.floor-body { display: flex; gap: 10px; align-items: stretch; }
 .floor-left, .floor-right, .floor-row, .floor-extra { display: flex; gap: 10px; align-items: flex-start; }
-.floor-right { flex-direction: column; }
-.table-card { background: white; border: 2px solid var(--line); flex: 0 0 auto; }
+.floor-right { flex-direction: column; justify-content: space-between; }
+.floor-left .table-card { height: 100%; }
+.floor-left .table-grid { height: 100%; }
+.floor-left .seat { min-height: 78px; }
+.table-card { background: white; border: 1.5px solid #111; flex: 0 0 auto; }
 .table-cap {
   margin: 0;
-  background: var(--line);
-  color: #f6f1e7;
-  text-align: center;
-  font-size: 0.85rem;
-  letter-spacing: 0.08em;
-  padding: 3px 6px;
+  background: #fff;
+  color: #111;
+  text-align: left;
+  font-size: 0.78rem;
+  letter-spacing: 0;
+  padding: 2px 6px;
+  border-bottom: 1px solid #111;
 }
+.paper-chart {
+  background: #fff;
+  border: 1.5px solid #111;
+  padding: 8px;
+}
+.paper-floor { background: #fff; }
+.paper-areas {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0;
+}
+.paper-areas .area-card, .paper-areas .print-area {
+  border: 1px solid #111;
+  border-radius: 0;
+  background: #fff;
+  min-height: 72px;
+}
+.paper-areas .add-area { margin: 8px; }
 .table-grid { display: grid; }
 .seat {
   position: relative;
   min-height: 72px;
-  border: 1px solid var(--line);
-  background: #fffdf8;
+  border: 1px solid #111;
+  background: #fff;
   padding: 16px 3px 3px;
   display: flex;
   flex-direction: column;
@@ -597,8 +620,11 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 }
 .print-cleaning { border: 1px solid black; margin-top: 1mm; padding: 0.6mm 1mm; font-size: 7pt; display: flex; gap: 8px; }
 .print-cleaning.solo { min-height: 16mm; align-items: flex-start; font-size: 9pt; padding: 1.2mm 1.4mm; }
-.print-floor.floor-canvas { min-height: 42mm; padding-bottom: 10mm; }
+.print-floor.floor-canvas { min-height: 28mm; padding: 1mm 1mm 4mm; }
 .print-floor .free-box.on-floor { min-width: 16mm; font-size: 6.5pt; padding: 0.4mm; }
+.print-floor .floor-body, .print-floor .floor-left, .print-floor .floor-right, .print-floor .floor-row { gap: 1.2mm; }
+.print-floor .table-card { border-width: 1px; }
+.print-floor .table-cap { background: #fff; color: #111; border-bottom: 1px solid #111; }
 .staff-zone { min-height: 48px; background: #f4f7f8; margin-top: 6px; }
 .zone-label { color: var(--muted); font-size: 0.85rem; }
 .add-area { min-height: 88px; }
@@ -723,20 +749,25 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .print-head p { margin: 0; font-size: 10pt; }
 .sample-mark { margin-left: auto; border: 1px solid black; padding: 0 6px; font-size: 9pt; }
 .print-slot { break-inside: avoid; margin-bottom: 2mm; padding-bottom: 1.5mm; border-bottom: 1px solid black; }
+.paper-slot { border: 1.2px solid #111; padding: 1.2mm 1.4mm 1mm; margin-bottom: 2.2mm; }
 .print-slot-head, .print-foot { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 7.5pt; line-height: 1.25; }
+.paper-slot-main { display: grid; grid-template-columns: minmax(0, 1fr) 28mm; gap: 1.5mm; align-items: start; }
+.print-side { display: flex; flex-direction: column; gap: 0.6mm; font-size: 6.5pt; line-height: 1.25; }
 .print-areas { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.8mm; margin-top: 1mm; }
+.paper-slot .print-areas.paper-areas { grid-template-columns: repeat(auto-fit, minmax(18mm, 1fr)); gap: 0; margin-top: 0; }
 .print-area { border: 1px solid black; min-height: 0; padding: 0.6mm 1mm; font-size: 7pt; line-height: 1.2; display: flex; flex-direction: column; }
+.paper-slot .print-area { min-height: 12mm; }
+.paper-slot .print-area-head { flex-wrap: wrap; gap: 1mm; }
 .print-special { gap: 0.8mm; margin-top: 1mm; }
 .print-floor { gap: 1.5mm; }
-.print-floor .floor-body, .print-floor .floor-left, .print-floor .floor-right, .print-floor .floor-row, .print-floor .floor-extra { gap: 1.5mm; }
-.print-floor .table-card { border-width: 1px; }
-.print-floor .seat { min-height: 6.2mm; padding: 2.2mm 1px 0.4mm; }
+.print-floor .floor-extra { gap: 1.2mm; }
+.print-floor .seat { min-height: 6.2mm; padding: 2.2mm 1px 0.4mm; background: #fff; }
 .print-floor .seat-no { font-size: 6pt; top: 0; }
 .print-floor .seat-name { font-size: 7pt; line-height: 1.15; }
 .print-floor .seat-time { font-size: 5.5pt; }
 .print-floor .seat-chip { padding: 0; }
 .print-floor .seat-chip.short { background: #fff0dd; }
-.print-floor .table-cap { font-size: 7pt; padding: 0 4px; }
+.print-floor .table-cap { font-size: 6.5pt; padding: 0 4px; background: #fff; color: #111; }
 .print-floor .seat-work-mark { font-size: 5.5pt; margin-left: 1px; }
 .print-floor .table-work-legend, .print-floor .work-band { font-size: 6pt; padding: 0 2px; }
 .print-floor .table-work { font-size: 6.5pt; }

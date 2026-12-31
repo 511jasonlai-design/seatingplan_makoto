@@ -186,7 +186,7 @@ export function SettingsApp() {
 
       <section className="panel">
         <h2>レイアウト設定</h2>
-        <p className="muted">卓の追加、名前の変更、座席番号の変更ができます。座席番号は左上から右へ、その次の行へ、の順です。A卓の初期値は 1, 6, 2, 5, 3, 4（1と6が最上段）です。</p>
+        <p className="muted">卓の追加、名前の変更、座席番号の変更ができます。座席番号は左上から右へ、その次の行へ、の順です。初期の座席表は紙と同じ1から24です。A卓の初期値は 1, 6, 2, 5, 3, 4（1と6が最上段）です。</p>
         {tables.map((table, index) => (
           <div key={table.id} className="table-edit">
             <input
