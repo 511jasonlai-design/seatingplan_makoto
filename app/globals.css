@@ -681,6 +681,20 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 .roster-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .person-list { list-style: none; padding: 0; margin: 0; }
 .person-row { justify-content: space-between; min-height: 48px; border-bottom: 1px solid #eadfce; }
+.person-row.staff-person {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  padding: 8px 0;
+}
+.person-row.staff-person > span:first-child { display: grid; gap: 4px; }
+.row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.duty-summary { display: block; font-style: normal; font-size: 0.85rem; color: var(--muted); }
+.staff-edit { flex-wrap: wrap; align-items: flex-start; }
+.duty-edit { width: 100%; overflow-x: auto; }
+.duty-table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+.duty-table th, .duty-table td { border: 1px solid var(--line); padding: 4px; text-align: left; }
+.duty-table input { width: 100%; min-width: 72px; }
 .num { width: 88px; }
 .import-box { margin-top: 12px; }
 .import-box textarea { width: 100%; margin: 8px 0; }

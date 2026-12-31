@@ -3,6 +3,15 @@
 import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client";
 import { personLabel, sortPeople } from "@/lib/people";
+import {
+  DUTY_STATUS_OPTIONS,
+  DUTY_WEEKDAYS,
+  dutyDayLabel,
+  emptyWeekDuty,
+  hasRecordedDuty,
+  weekdayDutyLabel,
+  type StaffWeekDuty,
+} from "@/lib/staff-duty";
 import type { PersonRow } from "@/lib/types";
 import { useLocation } from "./LocationProvider";
 import { SheetImport } from "./SheetImport";
@@ -49,7 +58,7 @@ export function RosterApp() {
     <div className="page roster-page">
       <h1>名簿</h1>
       <p className="lead">
-        {locationName}の利用者は番号と氏名、職員は氏名で管理します。無効にした人は新しい出勤選択に出ません。過去の配置に残っている名前はそのままです。
+        {locationName}の利用者は番号と氏名、職員は氏名と月〜金の勤務状況・開始・終了で管理します。勤務が未登録でも、これまでの職員名簿はそのまま使えます。無効にした人は新しい出勤選択に出ません。過去の配置に残っている名前はそのままです。
       </p>
       <div className="subtabs" role="tablist" aria-label="名簿の画面">
         <button type="button" className={tab === "list" ? "subtab active" : "subtab"} onClick={() => setTab("list")}>
@@ -65,8 +74,11 @@ export function RosterApp() {
       {tab === "week" && <WeekSchedule />}
       {tab === "import" && (
         <SheetImport
-          onImported={() => {
-            void reload().then(() => setTab("list"));
+          onImported={(note) => {
+            void reload().then(() => {
+              setMessage(note);
+              setTab("list");
+            });
           }}
         />
       )}
@@ -113,6 +125,7 @@ function RosterColumn({
   const [editing, setEditing] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
   const [draftNumber, setDraftNumber] = useState("");
+  const [draftDuty, setDraftDuty] = useState<StaffWeekDuty>(emptyWeekDuty());
   const [text, setText] = useState("");
   const [mode, setMode] = useState<"append" | "replace">("append");
   const active = sortPeople(people.filter((person) => person.active));
@@ -150,6 +163,7 @@ function RosterColumn({
         body: JSON.stringify({
           name: draftName,
           number: kind === "user" ? draftNumber || null : null,
+          duty: kind === "staff" ? draftDuty : undefined,
         }),
       });
       setEditing(null);
@@ -215,7 +229,7 @@ function RosterColumn({
           <li key={person.id}>
             {editing === person.id ? (
               <form
-                className="edit-form"
+                className={kind === "staff" ? "edit-form staff-edit" : "edit-form"}
                 onSubmit={(event) => {
                   event.preventDefault();
                   void save(person.id);
@@ -230,6 +244,7 @@ function RosterColumn({
                   />
                 )}
                 <input value={draftName} onChange={(event) => setDraftName(event.target.value)} aria-label="氏名" maxLength={40} />
+                {kind === "staff" && <StaffDutyEditor duty={draftDuty} onChange={setDraftDuty} />}
                 <button type="submit" className="btn small primary">
                   保存
                 </button>
@@ -238,10 +253,11 @@ function RosterColumn({
                 </button>
               </form>
             ) : (
-              <div className="person-row">
+              <div className={kind === "staff" ? "person-row staff-person" : "person-row"}>
                 <span>
                   {personLabel(person)}
                   {person.sample && <em className="tag">見本</em>}
+                  {kind === "staff" && <StaffDutySummary duty={person.duty} />}
                 </span>
                 <span className="row-actions">
                   <button
@@ -251,6 +267,7 @@ function RosterColumn({
                       setEditing(person.id);
                       setDraftName(person.name);
                       setDraftNumber(person.number == null ? "" : String(person.number));
+                      setDraftDuty(person.duty ?? emptyWeekDuty());
                     }}
                   >
                     編集
@@ -280,6 +297,9 @@ function RosterColumn({
           </ul>
         </details>
       )}
+      {kind === "staff" && (
+        <p className="muted">曜日の勤務は「編集」から変えられます。開始・終了が空欄の曜日は、勤務状況だけを残します。</p>
+      )}
       <details className="import-box">
         <summary>一覧を貼り付けて取り込む</summary>
         <p className="muted">1行に1人。利用者は「1 山田 太郎」のように番号を先頭に付けられます。職員は氏名だけでも取り込めます。</p>
@@ -302,5 +322,82 @@ function RosterColumn({
         </button>
       </details>
     </section>
+  );
+}
+
+function StaffDutySummary({ duty }: { duty?: StaffWeekDuty }) {
+  if (!hasRecordedDuty(duty)) return <em className="duty-summary muted">勤務時間は未登録</em>;
+  return (
+    <em className="duty-summary">
+      {DUTY_WEEKDAYS.map((weekday) => `${weekdayDutyLabel(weekday)} ${dutyDayLabel((duty ?? emptyWeekDuty())[weekday])}`).join("　")}
+    </em>
+  );
+}
+
+function StaffDutyEditor({ duty, onChange }: { duty: StaffWeekDuty; onChange: (duty: StaffWeekDuty) => void }) {
+  return (
+    <div className="duty-edit">
+      <table className="duty-table">
+        <thead>
+          <tr>
+            <th>曜日</th>
+            <th>勤務状況</th>
+            <th>開始</th>
+            <th>終了</th>
+          </tr>
+        </thead>
+        <tbody>
+          {DUTY_WEEKDAYS.map((weekday) => {
+            const day = duty[weekday];
+            const options = DUTY_STATUS_OPTIONS.includes(day.status as (typeof DUTY_STATUS_OPTIONS)[number])
+              ? DUTY_STATUS_OPTIONS
+              : day.status
+                ? [...DUTY_STATUS_OPTIONS, day.status]
+                : DUTY_STATUS_OPTIONS;
+            return (
+              <tr key={weekday}>
+                <th>{weekdayDutyLabel(weekday)}</th>
+                <td>
+                  <input
+                    list={`duty-status-${weekday}`}
+                    value={day.status}
+                    aria-label={`${weekdayDutyLabel(weekday)}の勤務状況`}
+                    maxLength={40}
+                    onChange={(event) =>
+                      onChange({ ...duty, [weekday]: { ...day, status: event.target.value } })
+                    }
+                  />
+                  <datalist id={`duty-status-${weekday}`}>
+                    {options.map((status) => (
+                      <option key={status} value={status} />
+                    ))}
+                  </datalist>
+                </td>
+                <td>
+                  <input
+                    type="time"
+                    value={day.start}
+                    aria-label={`${weekdayDutyLabel(weekday)}の開始`}
+                    onChange={(event) =>
+                      onChange({ ...duty, [weekday]: { ...day, start: event.target.value } })
+                    }
+                  />
+                </td>
+                <td>
+                  <input
+                    type="time"
+                    value={day.end}
+                    aria-label={`${weekdayDutyLabel(weekday)}の終了`}
+                    onChange={(event) =>
+                      onChange({ ...duty, [weekday]: { ...day, end: event.target.value } })
+                    }
+                  />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

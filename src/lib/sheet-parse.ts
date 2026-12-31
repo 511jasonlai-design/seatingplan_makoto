@@ -1,7 +1,17 @@
 import ExcelJS from "exceljs";
 import { weekdayLabels } from "./dates";
 import { asRecord } from "./json";
-import type { SheetPayload, SheetPreview, SheetSlotPreview } from "./sheet-types";
+import {
+  DUTY_WEEKDAYS,
+  emptyWeekDuty,
+  normalizeDutyStatus,
+  normalizeDutyTime,
+  sanitizeStaffDuties,
+  type DutyWeekday,
+  type StaffDutyImport,
+  type StaffWeekDuty,
+} from "./staff-duty";
+import type { SheetDutyPreview, SheetPayload, SheetPreview, SheetSlotPreview } from "./sheet-types";
 import { ValidationError, cleanName } from "./validate";
 
 type SlotInfo = { id: string; label: string };
@@ -10,6 +20,19 @@ const WEEK_CHAR: Record<string, number> = { 月: 1, 火: 2, 水: 3, 木: 4, 金:
 
 export function sanitizeSheetPayload(input: unknown): SheetPayload {
   const record = asRecord(input);
+  const staffDuties = sanitizeStaffDuties(record.staffDuties);
+  const staffDutyOnly = record.kind === "staff-duty" || (staffDuties.length > 0 && !Array.isArray(record.users));
+  if (staffDutyOnly) {
+    if (staffDuties.length === 0) throw new ValidationError("取り込める職員勤務がありません");
+    return {
+      kind: "staff-duty",
+      users: [],
+      staff: staffDuties.map((item) => item.name),
+      replaceStaff: false,
+      schedule: {},
+      staffDuties,
+    };
+  }
   if (!Array.isArray(record.users)) throw new ValidationError("取り込み内容がありません");
   const users: { number: number; name: string }[] = [];
   const seen = new Set<number>();
@@ -50,7 +73,14 @@ export function sanitizeSheetPayload(input: unknown): SheetPayload {
     }
     schedule[key] = next;
   }
-  return { users, staff, replaceStaff: record.replaceStaff === true && staff.length > 0, schedule };
+  return {
+    kind: "roster",
+    users,
+    staff,
+    replaceStaff: record.replaceStaff === true && staff.length > 0,
+    schedule,
+    staffDuties: staffDuties.length > 0 ? staffDuties : undefined,
+  };
 }
 
 export async function parseWorkbook(buffer: Buffer, slots: SlotInfo[]): Promise<{ preview: SheetPreview; payload: SheetPayload }> {
@@ -66,11 +96,16 @@ export async function parseWorkbook(buffer: Buffer, slots: SlotInfo[]): Promise<
     if (range && !byRange.has(range)) byRange.set(range, slot);
   }
   const warnings: string[] = [];
+  const dutySheet = workbook.worksheets.find((sheet) => sheet.name.includes("職員勤務"));
   const member = workbook.worksheets.find((sheet) => sheet.name.includes("メンバー") || sheet.name.includes("名簿"));
+  if (!member && dutySheet) {
+    return parseStaffDutyWorkbook(dutySheet, warnings);
+  }
   if (!member) throw new ValidationError("「メンバーリスト」のシートがありません");
   const users = readUsers(member, warnings);
   if (users.length === 0) throw new ValidationError("メンバーリストに利用者がありません");
   const staffRead = readStaff(member);
+  const staffDuties = dutySheet ? readStaffDuties(dutySheet, warnings) : [];
   const known = new Set(users.map((user) => user.number));
   const schedule: Record<string, Record<string, number[]>> = {};
   const counts = new Map<string, { count: number; unmatched: number }>();
@@ -114,18 +149,58 @@ export async function parseWorkbook(buffer: Buffer, slots: SlotInfo[]): Promise<
 
   return {
     preview: {
+      kind: "roster",
       users: users.length,
-      staff: staffRead.names.length,
+      staff: staffRead.names.length || staffDuties.length,
       slots: previewSlots,
+      staffDuties: staffDuties.length > 0 ? dutyPreview(staffDuties) : undefined,
       warnings: warnings.slice(0, 30),
     },
     payload: {
+      kind: "roster",
       users,
       staff: staffRead.names,
       replaceStaff: staffRead.replace,
       schedule,
+      staffDuties: staffDuties.length > 0 ? staffDuties : undefined,
     },
   };
+}
+
+function parseStaffDutyWorkbook(
+  sheet: ExcelJS.Worksheet,
+  warnings: string[],
+): { preview: SheetPreview; payload: SheetPayload } {
+  const staffDuties = readStaffDuties(sheet, warnings);
+  if (staffDuties.length === 0) throw new ValidationError("職員勤務に職員がいません");
+  return {
+    preview: {
+      kind: "staff-duty",
+      users: 0,
+      staff: staffDuties.length,
+      slots: [],
+      staffDuties: dutyPreview(staffDuties),
+      warnings: warnings.slice(0, 30),
+    },
+    payload: {
+      kind: "staff-duty",
+      users: [],
+      staff: staffDuties.map((item) => item.name),
+      replaceStaff: false,
+      schedule: {},
+      staffDuties,
+    },
+  };
+}
+
+function dutyPreview(staffDuties: StaffDutyImport[]): SheetDutyPreview[] {
+  return staffDuties.map((item) => ({
+    name: item.name,
+    recorded: DUTY_WEEKDAYS.filter((weekday) => {
+      const day = item.days[weekday];
+      return Boolean(day.status || day.start || day.end);
+    }).length,
+  }));
 }
 
 function readUsers(sheet: ExcelJS.Worksheet, warnings: string[]): { number: number; name: string }[] {
@@ -253,6 +328,169 @@ function readDaySheet(
     stats.set(slotId, { count: list.length, unmatched: unmatched.get(slotId) ?? 0 });
   }
   return { bySlot, stats };
+}
+
+type DutyColumns = { status: number; start: number; end: number };
+
+function readStaffDuties(sheet: ExcelJS.Worksheet, warnings: string[]): StaffDutyImport[] {
+  const header = findDutyHeader(sheet);
+  if (header.nameCol == null) throw new ValidationError("職員勤務の見出し（職員名）がありません");
+  const missing = DUTY_WEEKDAYS.filter((weekday) => header.days[weekday] == null);
+  if (missing.length === DUTY_WEEKDAYS.length) {
+    throw new ValidationError("職員勤務の曜日の列（勤務状況・開始・終了）がありません");
+  }
+  for (const weekday of missing) {
+    warnings.push(`${weekdayLabels[weekday]}曜の勤務列がないため、その曜日は空欄として扱います`);
+  }
+  const duties: StaffDutyImport[] = [];
+  const seen = new Set<string>();
+  let blanks = 0;
+  const start = header.row + 1;
+  for (let row = start; row <= Math.min(sheet.rowCount || start, start + 200); row += 1) {
+    const raw = cellText(sheet.getRow(row).getCell(header.nameCol).value).replace(/\u3000/g, " ");
+    if (!raw.trim()) {
+      blanks += 1;
+      if (blanks >= 8 && duties.length > 0) break;
+      continue;
+    }
+    blanks = 0;
+    if (/職員名|氏名|名前/.test(raw) && duties.length === 0) continue;
+    const name = cleanName(raw);
+    if (!name) continue;
+    if (seen.has(name)) {
+      warnings.push(`${name} が職員勤務で重複しているため、あとの行を使います`);
+      const index = duties.findIndex((item) => item.name === name);
+      if (index >= 0) duties.splice(index, 1);
+    }
+    seen.add(name);
+    const days = emptyWeekDuty();
+    for (const weekday of DUTY_WEEKDAYS) {
+      const cols = header.days[weekday];
+      if (!cols) continue;
+      days[weekday] = {
+        status: normalizeDutyStatus(cellText(sheet.getRow(row).getCell(cols.status).value)),
+        start: readDutyTime(sheet.getRow(row).getCell(cols.start).value, name, weekday, "開始", warnings),
+        end: readDutyTime(sheet.getRow(row).getCell(cols.end).value, name, weekday, "終了", warnings),
+      };
+    }
+    duties.push({ name, days });
+    if (duties.length > 100) throw new ValidationError("職員は100人までです");
+  }
+  return duties;
+}
+
+function readDutyTime(
+  value: ExcelJS.CellValue,
+  name: string,
+  weekday: DutyWeekday,
+  label: string,
+  warnings: string[],
+): string {
+  if (value == null || value === "") return "";
+  const parsed = excelDutyTime(value);
+  if (parsed) return parsed;
+  const raw = typeof value === "string" || typeof value === "number" ? String(value).trim() : cellText(value).trim();
+  if (!raw) return "";
+  warnings.push(`${name} の${weekdayLabels[weekday]}曜の${label}を時刻として読めませんでした`);
+  return "";
+}
+
+function excelDutyTime(value: ExcelJS.CellValue): string {
+  if (value == null || value === "") return "";
+  if (typeof value === "number") return normalizeDutyTime(value);
+  if (value instanceof Date) return normalizeDutyTime(value);
+  if (typeof value === "string") return normalizeDutyTime(value);
+  if (typeof value === "object") {
+    if ("result" in value && value.result != null) return excelDutyTime(value.result as ExcelJS.CellValue);
+    if ("text" in value && value.text != null) return normalizeDutyTime(String(value.text));
+    if ("richText" in value && Array.isArray(value.richText)) {
+      return normalizeDutyTime(value.richText.map((part) => part.text ?? "").join(""));
+    }
+  }
+  return "";
+}
+
+function findDutyHeader(sheet: ExcelJS.Worksheet): {
+  row: number;
+  nameCol: number | null;
+  days: Partial<Record<DutyWeekday, DutyColumns>>;
+} {
+  const maxRow = Math.min(sheet.rowCount || 1, 12);
+  let nameCol: number | null = null;
+  let headerRow = 0;
+  const weekdayAt = new Map<number, DutyWeekday>();
+  const labels: { row: number; col: number; text: string }[] = [];
+
+  for (let row = 1; row <= maxRow; row += 1) {
+    sheet.getRow(row).eachCell({ includeEmpty: false }, (cell, col) => {
+      const text = cellText(cell.value).replace(/\u3000/g, "").replace(/\s+/g, "");
+      if (!text) return;
+      labels.push({ row, col, text });
+      if (nameCol == null && /職員名|職員氏名|氏名|名前/.test(text) && !text.includes("勤務")) {
+        nameCol = col;
+        headerRow = Math.max(headerRow, row);
+      }
+      const weekday = weekdayFromHeader(text);
+      if (weekday) weekdayAt.set(col, weekday);
+    });
+  }
+
+  const days: Partial<Record<DutyWeekday, DutyColumns>> = {};
+  const statusCols = labels.filter((item) => item.text.includes("勤務状況") || item.text === "状況");
+  for (const status of statusCols) {
+    const weekday = weekdayForColumn(status.col, weekdayAt, status.text);
+    if (!weekday || days[weekday]) continue;
+    const start = findNearby(labels, status.row, status.col, "開始");
+    const end = findNearby(labels, status.row, status.col, "終了");
+    days[weekday] = {
+      status: status.col,
+      start: start ?? status.col + 1,
+      end: end ?? status.col + 2,
+    };
+    headerRow = Math.max(headerRow, status.row);
+  }
+
+  if (Object.keys(days).length === 0 && nameCol != null) {
+    let col = nameCol + 1;
+    for (const weekday of DUTY_WEEKDAYS) {
+      days[weekday] = { status: col, start: col + 1, end: col + 2 };
+      col += 3;
+    }
+    headerRow = Math.max(headerRow, 1);
+  }
+
+  return { row: headerRow || 1, nameCol, days };
+}
+
+function weekdayFromHeader(text: string): DutyWeekday | null {
+  if (text.includes("月曜") || text === "月") return "1";
+  if (text.includes("火曜") || text === "火") return "2";
+  if (text.includes("水曜") || text === "水") return "3";
+  if (text.includes("木曜") || text === "木") return "4";
+  if (text.includes("金曜") || text === "金") return "5";
+  return null;
+}
+
+function weekdayForColumn(col: number, weekdayAt: Map<number, DutyWeekday>, text: string): DutyWeekday | null {
+  const fromText = weekdayFromHeader(text);
+  if (fromText) return fromText;
+  for (let cursor = col; cursor >= 1; cursor -= 1) {
+    const found = weekdayAt.get(cursor);
+    if (found) return found;
+  }
+  return null;
+}
+
+function findNearby(
+  labels: { row: number; col: number; text: string }[],
+  row: number,
+  col: number,
+  needle: string,
+): number | null {
+  const sameRow = labels.find((item) => item.row === row && item.col > col && item.col <= col + 3 && item.text.includes(needle));
+  if (sameRow) return sameRow.col;
+  const nextRow = labels.find((item) => item.row === row + 1 && item.col >= col && item.col <= col + 3 && item.text.includes(needle));
+  return nextRow?.col ?? null;
 }
 
 function findHeader(sheet: ExcelJS.Worksheet): { row: number; columns: { number?: number; name?: number; staff?: number } } {

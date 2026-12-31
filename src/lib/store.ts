@@ -10,6 +10,13 @@ import { ensureReady } from "./seed";
 import { readDaySlots } from "./sample";
 import { materializeSlots } from "./slot-ops";
 import { emptySchedule, normalizeSchedule } from "./schedule";
+import {
+  DUTY_WEEKDAYS,
+  emptyWeekDuty,
+  normalizeWeekDuty,
+  type StaffDutyImport,
+  type StaffWeekDuty,
+} from "./staff-duty";
 import type { SheetPayload } from "./sheet-types";
 import type { DataSpace, PersonRow, ScheduleData, Settings } from "./types";
 import { ValidationError, cleanName, validateDailyDuties, validateSettings, validateSlots, validateTemporary } from "./validate";
@@ -88,7 +95,8 @@ export async function listPeople(space: DataSpace, location: LocationId): Promis
      order by kind, number nulls last, sort_order, name`,
     [space, location],
   );
-  return rows.map(mapPerson);
+  const duties = await loadStaffDuties(space, location);
+  return rows.map((row) => attachDuty(mapPerson(row), duties));
 }
 
 export async function createPerson(
@@ -123,6 +131,7 @@ export async function createPerson(
     active: true,
     sample: false,
     sortOrder: asNumber(orderRows[0]?.next) || 1,
+    duty: input.kind === "staff" ? emptyWeekDuty() : undefined,
   };
   return warning ? { person, warning } : { person };
 }
@@ -131,7 +140,7 @@ export async function updatePerson(
   space: DataSpace,
   location: LocationId,
   id: string,
-  input: { name?: string; number?: number | null; active?: boolean },
+  input: { name?: string; number?: number | null; active?: boolean; duty?: unknown },
 ): Promise<{ person: PersonRow; warning?: string }> {
   const current = await sql<PersonDb>(
     `select id, kind, number, name, active, sample, sort_order
@@ -153,7 +162,13 @@ export async function updatePerson(
      returning id, kind, number, name, active, sample, sort_order`,
     [name, number, active, space, location, id],
   );
-  const person = mapPerson(updated[0]);
+  let duty = row.kind === "staff" ? (await loadStaffDuties(space, location)).get(id) ?? emptyWeekDuty() : undefined;
+  if (input.duty !== undefined) {
+    if (row.kind !== "staff") throw new ValidationError("職員の勤務時間だけ保存できます");
+    duty = normalizeWeekDuty(input.duty);
+    await saveStaffDuty(sql, space, location, id, duty);
+  }
+  const person = attachDuty(mapPerson(updated[0]), duty ? new Map([[id, duty]]) : new Map());
   const warning = person.active ? await duplicateWarning(space, location, id, person.kind, person.number) : undefined;
   return warning ? { person, warning } : { person };
 }
@@ -458,9 +473,15 @@ export async function applySheetImport(
   space: DataSpace,
   location: LocationId,
   payload: SheetPayload,
-): Promise<{ users: number; staff: number; weekdays: number }> {
+): Promise<{ users: number; staff: number; weekdays: number; staffDuties: number }> {
   if (!allowBurst(`sheet:${space}:${location}`, 20, 60_000)) {
     throw new ValidationError("取り込みが続いています。少し待ってからもう一度お試しください");
+  }
+  if (payload.kind === "staff-duty" || (payload.users.length === 0 && (payload.staffDuties?.length ?? 0) > 0)) {
+    const staffDuties = payload.staffDuties ?? [];
+    if (staffDuties.length === 0) throw new ValidationError("取り込める職員勤務がありません");
+    const staff = await applyStaffDutyImport(space, location, staffDuties);
+    return { users: 0, staff, weekdays: 0, staffDuties: staffDuties.length };
   }
   if (payload.users.length === 0 || payload.users.length > 500) {
     throw new ValidationError("取り込める利用者がありません");
@@ -588,8 +609,142 @@ export async function applySheetImport(
        set data = excluded.data, version = weekly_schedules.version + 1, updated_at = now()`,
       [space, location, JSON.stringify(schedule)],
     );
-    return { users: numberToId.size, staff: staffCount, weekdays: Object.keys(payload.schedule).length };
+    let dutyCount = 0;
+    if (payload.staffDuties && payload.staffDuties.length > 0) {
+      dutyCount = await applyStaffDuties(query, space, location, payload.staffDuties, order);
+    }
+    return {
+      users: numberToId.size,
+      staff: staffCount || dutyCount,
+      weekdays: Object.keys(payload.schedule).length,
+      staffDuties: dutyCount,
+    };
   });
+}
+
+async function applyStaffDutyImport(
+  space: DataSpace,
+  location: LocationId,
+  staffDuties: StaffDutyImport[],
+): Promise<number> {
+  return withTransaction(async (query) => {
+    const existing = (
+      await query<PersonDb>(
+        `select id, kind, number, name, active, sample, sort_order from people where space = $1 and location = $2`,
+        [space, location],
+      )
+    ).map(mapPerson);
+    const order = existing.reduce((max, person) => Math.max(max, person.sortOrder), 0);
+    return applyStaffDuties(query, space, location, staffDuties, order);
+  });
+}
+
+async function applyStaffDuties(
+  query: Query,
+  space: DataSpace,
+  location: LocationId,
+  staffDuties: StaffDutyImport[],
+  startOrder: number,
+): Promise<number> {
+  const existing = (
+    await query<PersonDb>(
+      `select id, kind, number, name, active, sample, sort_order from people where space = $1 and location = $2 and kind = 'staff'`,
+      [space, location],
+    )
+  ).map(mapPerson);
+  const totals = await query<{ n: unknown }>(
+    `select count(*)::int as n from people where space = $1 and location = $2`,
+    [space, location],
+  );
+  const adding = staffDuties.filter((item) => !findStaffByName(existing, item.name)).length;
+  if (asNumber(totals[0]?.n) + adding > MAX_PEOPLE) throw new ValidationError("名簿は2000人までです");
+  let order = startOrder;
+  let saved = 0;
+  for (const item of staffDuties) {
+    const name = cleanName(item.name);
+    if (!name) continue;
+    let match = findStaffByName(existing, name);
+    if (match) {
+      await query(
+        `update people set name = $1, active = true, sample = false, updated_at = now()
+         where space = $2 and location = $3 and id = $4`,
+        [name, space, location, match.id],
+      );
+      match.name = name;
+      match.active = true;
+    } else {
+      order += 1;
+      const id = newId("p");
+      await query(
+        `insert into people (space, location, id, kind, number, name, active, sample, sort_order)
+         values ($1, $2, $3, 'staff', null, $4, true, false, $5)`,
+        [space, location, id, name, order],
+      );
+      match = {
+        id,
+        kind: "staff",
+        number: null,
+        name,
+        active: true,
+        sample: false,
+        sortOrder: order,
+      };
+      existing.push(match);
+    }
+    await saveStaffDuty(query, space, location, match.id, item.days);
+    saved += 1;
+  }
+  return saved;
+}
+
+function findStaffByName(staff: PersonRow[], name: string): PersonRow | undefined {
+  return staff.find((row) => row.active && row.name === name) ?? staff.find((row) => row.name === name);
+}
+
+async function loadStaffDuties(space: DataSpace, location: LocationId): Promise<Map<string, StaffWeekDuty>> {
+  const rows = await sql<{ person_id: string; weekday: unknown; status: string; start_time: string; end_time: string }>(
+    `select person_id, weekday, status, start_time, end_time
+     from staff_duties where space = $1 and location = $2`,
+    [space, location],
+  );
+  const duties = new Map<string, StaffWeekDuty>();
+  for (const row of rows) {
+    const weekday = String(asNumber(row.weekday));
+    if (!DUTY_WEEKDAYS.includes(weekday as (typeof DUTY_WEEKDAYS)[number])) continue;
+    const duty = duties.get(row.person_id) ?? emptyWeekDuty();
+    duty[weekday as (typeof DUTY_WEEKDAYS)[number]] = {
+      status: row.status ?? "",
+      start: row.start_time ?? "",
+      end: row.end_time ?? "",
+    };
+    duties.set(row.person_id, duty);
+  }
+  return duties;
+}
+
+async function saveStaffDuty(
+  query: Query,
+  space: DataSpace,
+  location: LocationId,
+  personId: string,
+  duty: StaffWeekDuty,
+): Promise<void> {
+  const normalized = normalizeWeekDuty(duty);
+  for (const weekday of DUTY_WEEKDAYS) {
+    const day = normalized[weekday];
+    await query(
+      `insert into staff_duties (space, location, person_id, weekday, status, start_time, end_time, updated_at)
+       values ($1, $2, $3, $4, $5, $6, $7, now())
+       on conflict (space, location, person_id, weekday) do update
+       set status = excluded.status, start_time = excluded.start_time, end_time = excluded.end_time, updated_at = now()`,
+      [space, location, personId, Number(weekday), day.status, day.start, day.end],
+    );
+  }
+}
+
+function attachDuty(person: PersonRow, duties: Map<string, StaffWeekDuty>): PersonRow {
+  if (person.kind !== "staff") return person;
+  return { ...person, duty: duties.get(person.id) ?? emptyWeekDuty() };
 }
 
 function isUnique(error: unknown): boolean {
