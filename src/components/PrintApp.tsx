@@ -12,7 +12,7 @@ import { areaLabel, dailyWorkers, printError, slotsForDay } from "@/lib/slot-ops
 import { resolveDailyDuties, type DailyDuties } from "@/lib/daily-duties";
 import { DUTY_ROLES, emptyDuties } from "@/lib/duties";
 import { displayNoteLabel, hydrateSlotsNotes, noteDisplayText, noteHasContent } from "@/lib/note-text";
-import { cleaningAreaOf, regularAreas, specialAreasOf } from "@/lib/special-areas";
+import { cleaningAreaOf, regularAreas, specialAreasForPrint } from "@/lib/special-areas";
 import { applyTemporaryToSlots, scheduledUserIds, temporaryPeople } from "@/lib/temporary";
 import type { PersonRow, ScheduleData, Settings, SlotState } from "@/lib/types";
 import { printSlotPages } from "@/lib/drop-target";
@@ -123,6 +123,7 @@ export function PrintApp() {
             const cleaning = cleaningAreaOf(slot.areas);
             const cleaningOnly = showCleaningFrame(locationId, item.label);
             const regularChartVisible = showRegularChartBoxes(locationId, item.label);
+            const printSpecialAreas = specialAreasForPrint(slot.areas);
             return (
               <section key={item.id} className="print-slot paper-slot">
                 <div className="print-slot-head">
@@ -187,9 +188,9 @@ export function PrintApp() {
                   })}
                 </div>
                 )}
-                {regularChartVisible && (
-                <div className="print-special">
-                  {specialAreasOf(slot.areas).map((area) => {
+                {regularChartVisible && printSpecialAreas.length > 0 && (
+                <div className={printSpecialAreas.length === 1 ? "print-special single" : "print-special"}>
+                  {printSpecialAreas.map((area) => {
                     const rows = [...area.people, ...area.staff];
                     const start = area.timeStart ?? (rows.length ? Math.min(...rows.map((person) => person.start)) : 0);
                     const end = area.timeEnd ?? (rows.length ? Math.max(...rows.map((person) => person.end)) : slot.quarterCount);

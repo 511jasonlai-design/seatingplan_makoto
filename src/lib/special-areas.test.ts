@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultSettings } from "./defaults";
 import { alignSlot, assignPerson, emptySlot, materializeSlots, movePerson, removeSpanAt, setAttendance, timedPerson } from "./slot-ops";
-import { ensureSpecialAreas, isSpecialAreaId, SPECIAL_AREAS } from "./special-areas";
+import { ensureSpecialAreas, isSpecialAreaId, SPECIAL_AREAS, specialAreaHasPrintData, specialAreasForPrint } from "./special-areas";
 import { validateSettings, validateSlots } from "./validate";
 import type { PersonRef } from "./types";
 
@@ -68,6 +68,36 @@ test("座席にいる人も同じ時間にモニタリングへ置け、片方�
   const withoutMonitoring = removeSpanAt(saved, "a", { type: "area-people", areaId: "area-monitoring" }, 0);
   assert.equal(withoutMonitoring.seats["A:1"][0]?.id, "a");
   assert.equal(withoutMonitoring.areas.find((area) => area.id === "area-monitoring")?.people.length, 0);
+});
+
+test("印刷では空のモニタリングと会議を出さず、片方だけデータがあればその枠だけ出す", () => {
+  const slot = emptySlot(settings);
+  const monitoring = slot.areas.find((area) => area.id === "area-monitoring")!;
+  const meeting = slot.areas.find((area) => area.id === "area-meeting")!;
+  assert.equal(specialAreaHasPrintData(monitoring), false);
+  assert.equal(specialAreaHasPrintData(meeting), false);
+  assert.deepEqual(specialAreasForPrint(slot.areas).map((area) => area.id), []);
+
+  monitoring.tanto = "   ";
+  assert.equal(specialAreaHasPrintData(monitoring), false);
+
+  monitoring.tanto = "外部の会社";
+  assert.equal(specialAreaHasPrintData(monitoring), true);
+  assert.deepEqual(specialAreasForPrint(slot.areas).map((area) => area.id), ["area-monitoring"]);
+
+  monitoring.tanto = "";
+  monitoring.timeStart = 1;
+  monitoring.timeEnd = 3;
+  assert.deepEqual(specialAreasForPrint(slot.areas).map((area) => area.id), ["area-monitoring"]);
+
+  monitoring.timeStart = null;
+  monitoring.timeEnd = null;
+  const user: PersonRef = { id: "a", name: "山田 太郎", number: 1, kind: "user" };
+  meeting.people = [timedPerson(user, slot.quarterCount)];
+  assert.deepEqual(specialAreasForPrint(slot.areas).map((area) => area.id), ["area-meeting"]);
+
+  monitoring.staff = [timedPerson({ id: "s1", name: "青木 直樹", number: null, kind: "staff" }, slot.quarterCount)];
+  assert.deepEqual(specialAreasForPrint(slot.areas).map((area) => area.id), ["area-monitoring", "area-meeting"]);
 });
 
 test("会議は座席と同じ時間に重ねられず、担当データは読み込める", () => {
