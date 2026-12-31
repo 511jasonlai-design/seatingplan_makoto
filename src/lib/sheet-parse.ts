@@ -349,12 +349,15 @@ function readStaffDuties(sheet: ExcelJS.Worksheet, warnings: string[]): StaffDut
   for (let row = start; row <= Math.min(sheet.rowCount || start, start + 200); row += 1) {
     const raw = cellText(sheet.getRow(row).getCell(header.nameCol).value).replace(/\u3000/g, " ");
     if (!raw.trim()) {
+      // A blank row after the staff block ends the list, even if a later note follows.
+      if (duties.length > 0) break;
       blanks += 1;
-      if (blanks >= 8 && duties.length > 0) break;
+      if (blanks >= 8) break;
       continue;
     }
     blanks = 0;
     if (/職員名|氏名|名前/.test(raw) && duties.length === 0) continue;
+    if (isDutyFooterRow(sheet, row, header, raw)) break;
     const name = cleanName(raw);
     if (!name) continue;
     if (seen.has(name)) {
@@ -377,6 +380,38 @@ function readStaffDuties(sheet: ExcelJS.Worksheet, warnings: string[]): StaffDut
     if (duties.length > 100) throw new ValidationError("職員は100人までです");
   }
   return duties;
+}
+
+function isDutyFooterRow(
+  sheet: ExcelJS.Worksheet,
+  row: number,
+  header: { nameCol: number | null; days: Partial<Record<DutyWeekday, DutyColumns>> },
+  raw: string,
+): boolean {
+  const nameCol = header.nameCol ?? 1;
+  const cell = sheet.getRow(row).getCell(nameCol);
+  if (cell.isMerged) {
+    const merges = sheet.model.merges ?? [];
+    const mergedAcross = merges.some((range) => {
+      const match = range.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/);
+      if (!match) return false;
+      const startRow = Number(match[2]);
+      const endRow = Number(match[4]);
+      if (row < startRow || row > endRow) return false;
+      return match[1] !== match[3];
+    });
+    if (mergedAcross) return true;
+  }
+  const text = raw.trim();
+  if (text.length > 40) return true;
+  if (/[。．]|今後|予定表|プルダウン|照合/.test(text)) return true;
+  for (const weekday of DUTY_WEEKDAYS) {
+    const cols = header.days[weekday];
+    if (!cols) continue;
+    const status = cellText(sheet.getRow(row).getCell(cols.status).value).replace(/\u3000/g, " ").trim();
+    if (status && status === text) return true;
+  }
+  return false;
 }
 
 function readDutyTime(

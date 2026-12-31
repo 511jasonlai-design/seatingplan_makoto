@@ -94,6 +94,77 @@ test("staff duty payload sanitizes names and does not require users", () => {
   assert.equal(payload.staffDuties?.[0]?.days["1"].start, "09:00");
 });
 
+test("staff duty parser keeps 16 staff and ignores a merged footer note", async () => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("職員勤務");
+  sheet.getCell("A1").value = "職員勤務";
+  sheet.getCell("A2").value =
+    "通常は「出勤」のまま使用します。勤務時間に変更がある職員のみ、曜日ごとの開始・終了時刻を入力してください。開始・終了が空欄の場合は、その曜日の全時間帯で選択可能として扱います。";
+  sheet.getCell("A4").value = "職員名";
+  const days = ["月曜日", "火曜日", "水曜日", "木曜日", "金曜日"];
+  for (let day = 0; day < days.length; day += 1) {
+    const col = 2 + day * 3;
+    sheet.getCell(4, col).value = days[day];
+    sheet.getCell(5, col).value = "勤務状況";
+    sheet.getCell(5, col + 1).value = "開始";
+    sheet.getCell(5, col + 2).value = "終了";
+  }
+  const names = [
+    "青木 直樹",
+    "石川 真由",
+    "上田 碧",
+    "小川 彩",
+    "川口 湊",
+    "橋本 圭",
+    "見本 職員07",
+    "見本 職員08",
+    "見本 職員09",
+    "見本 職員10",
+    "見本 職員11",
+    "見本 職員12",
+    "見本 職員13",
+    "見本 職員14",
+    "見本 職員15",
+    "見本 職員16",
+  ];
+  names.forEach((name, index) => {
+    const row = 6 + index;
+    sheet.getCell(row, 1).value = name;
+    sheet.getCell(row, 2).value = "出勤（正）";
+    sheet.getCell(row, 3).value = "09:00";
+    sheet.getCell(row, 4).value = "17:00";
+    sheet.getCell(row, 5).value = index === 0 ? "出勤（パ）" : "出勤（正）";
+    if (index === 0) {
+      sheet.getCell(row, 6).value = "10:00";
+      sheet.getCell(row, 7).value = "15:00";
+    }
+  });
+  sheet.mergeCells("A23:P23");
+  sheet.getCell("A23").value =
+    "今後の予定表では、便の曜日・時刻とこの勤務情報を照合し、勤務中の職員だけを担当者プルダウンに表示する予定です。";
+
+  const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+  const parsed = await parseWorkbook(buffer, defaultSettings().slots);
+  assert.equal(parsed.payload.kind, "staff-duty");
+  assert.equal(parsed.payload.staffDuties?.length, 16);
+  assert.deepEqual(
+    parsed.payload.staffDuties?.map((item) => item.name),
+    names,
+  );
+  assert.equal(parsed.preview.staff, 16);
+  const first = parsed.payload.staffDuties?.[0];
+  assert.equal(first?.days["1"].status, "出勤（正）");
+  assert.equal(first?.days["1"].start, "09:00");
+  assert.equal(first?.days["1"].end, "17:00");
+  assert.equal(first?.days["2"].status, "出勤（パ）");
+  assert.equal(first?.days["2"].start, "10:00");
+  assert.equal(first?.days["2"].end, "15:00");
+  assert.equal(
+    parsed.payload.staffDuties?.some((item) => item.name.includes("今後の予定表")),
+    false,
+  );
+});
+
 test("existing member list import still works", async () => {
   const workbook = new ExcelJS.Workbook();
   const members = workbook.addWorksheet("メンバーリスト");
