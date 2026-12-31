@@ -155,3 +155,17 @@ export function specialAreasOf(areas: WorkArea[]): WorkArea[] {
   const byId = new Map(areas.map((area) => [area.id, area]));
   return SPECIAL_AREAS.map((item) => byId.get(item.id) ?? emptySpecial(item.id));
 }
+
+// Print shows a default whole-slot time even when the box is unused.
+// That clock is not stored data. Real data is people, staff, 外部の人/担当 text,
+// or a monitoring window the editor actually saved.
+export function specialAreaHasPrintData(area: WorkArea): boolean {
+  if (area.people.length > 0 || area.staff.length > 0) return true;
+  if (area.tanto.trim()) return true;
+  if (area.timeStart != null || area.timeEnd != null) return true;
+  return false;
+}
+
+export function specialAreasForPrint(areas: WorkArea[]): WorkArea[] {
+  return specialAreasOf(areas).filter(specialAreaHasPrintData);
+}

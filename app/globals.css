@@ -526,6 +526,7 @@ input[type="date"], .text, .add-form input, .edit-form input, .edit-line input, 
 }
 .chip.temporary { border-left-color: #b36b00; background: #fff4df; }
 .print-special { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm; margin-top: 2mm; }
+.print-special.single { grid-template-columns: 1fr; }
 .print-special-box { background: #f7f7f7; }
 .area-card, .dock-block, .panel {
   background: var(--card);
