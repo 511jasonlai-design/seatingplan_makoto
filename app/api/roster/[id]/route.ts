@@ -14,11 +14,12 @@ export function PATCH(request: Request, ctx: Ctx) {
     if (auth instanceof Response) return auth;
     const { id } = await ctx.params;
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return fail("該当する人が見つかりません", 404);
-    const body = (await readJson(request)) as { name?: unknown; number?: unknown; active?: unknown };
-    const patch: { name?: string; number?: number | null; active?: boolean } = {};
+    const body = (await readJson(request)) as { name?: unknown; number?: unknown; active?: unknown; duty?: unknown };
+    const patch: { name?: string; number?: number | null; active?: boolean; duty?: unknown } = {};
     if (typeof body.name === "string") patch.name = body.name;
     if (body.number !== undefined) patch.number = parseNumber(body.number);
     if (typeof body.active === "boolean") patch.active = body.active;
+    if (body.duty !== undefined) patch.duty = body.duty;
     const updated = await updatePerson(auth.space, auth.location, id, patch);
     return json(updated);
   });

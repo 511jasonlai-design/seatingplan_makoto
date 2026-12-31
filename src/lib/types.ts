@@ -1,3 +1,5 @@
+import type { StaffWeekDuty } from "./staff-duty";
+
 export type PersonKind = "user" | "staff" | "guest";
 
 export type PersonRef = {
@@ -15,6 +17,8 @@ export type PersonRow = {
   active: boolean;
   sample: boolean;
   sortOrder: number;
+  // Weekday duty for staff. Missing means no duty times are recorded.
+  duty?: StaffWeekDuty;
 };
 
 export type SlotConfig = {
