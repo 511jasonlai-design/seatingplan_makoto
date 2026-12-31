@@ -15,6 +15,7 @@ import {
 import type { PersonRow } from "@/lib/types";
 import { useLocation } from "./LocationProvider";
 import { SheetImport } from "./SheetImport";
+import { StaffWeekSchedule } from "./StaffWeekSchedule";
 import { WeekSchedule } from "./WeekSchedule";
 
 type Kind = "user" | "staff";
@@ -58,7 +59,7 @@ export function RosterApp() {
     <div className="page roster-page">
       <h1>名簿</h1>
       <p className="lead">
-        {locationName}の利用者は番号と氏名、職員は氏名と月〜金の勤務状況・開始・終了で管理します。勤務が未登録でも、これまでの職員名簿はそのまま使えます。無効にした人は新しい出勤選択に出ません。過去の配置に残っている名前はそのままです。
+        {locationName}の利用者は番号と氏名、職員は氏名で管理します。曜日ごとの出勤と勤務は「曜日別スケジュール」で、利用者と職員をそれぞれ時間帯の表から選びます。職員の勤務状況と開始・終了は取り込みと編集でも残せます。勤務が未登録でも、これまでの職員名簿はそのまま使えます。無効にした人は新しい出勤選択に出ません。過去の配置に残っている名前はそのままです。
       </p>
       <div className="subtabs" role="tablist" aria-label="名簿の画面">
         <button type="button" className={tab === "list" ? "subtab active" : "subtab"} onClick={() => setTab("list")}>
@@ -71,7 +72,12 @@ export function RosterApp() {
           取り込み
         </button>
       </div>
-      {tab === "week" && <WeekSchedule />}
+      {tab === "week" && (
+        <>
+          <WeekSchedule />
+          <StaffWeekSchedule />
+        </>
+      )}
       {tab === "import" && (
         <SheetImport
           onImported={(note) => {
@@ -298,7 +304,7 @@ function RosterColumn({
         </details>
       )}
       {kind === "staff" && (
-        <p className="muted">曜日の勤務は「編集」から変えられます。開始・終了が空欄の曜日は、勤務状況だけを残します。</p>
+        <p className="muted">曜日と時間ごとの勤務は「曜日別スケジュール」の職員の表で選びます。「編集」では勤務状況と開始・終了を残せます。開始・終了が空欄の出勤日は、その曜日の全時間帯に入ります。</p>
       )}
       <details className="import-box">
         <summary>一覧を貼り付けて取り込む</summary>

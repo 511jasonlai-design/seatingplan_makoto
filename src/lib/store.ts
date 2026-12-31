@@ -17,6 +17,7 @@ import {
   type StaffDutyImport,
   type StaffWeekDuty,
 } from "./staff-duty";
+import { applyStaffSchedule, decodeDutySlots, encodeDutySlots, scheduleFromStaff } from "./staff-schedule";
 import type { SheetPayload } from "./sheet-types";
 import type { DataSpace, PersonRow, ScheduleData, Settings } from "./types";
 import { ValidationError, cleanName, validateDailyDuties, validateSettings, validateSlots, validateTemporary } from "./validate";
@@ -165,7 +166,17 @@ export async function updatePerson(
   let duty = row.kind === "staff" ? (await loadStaffDuties(space, location)).get(id) ?? emptyWeekDuty() : undefined;
   if (input.duty !== undefined) {
     if (row.kind !== "staff") throw new ValidationError("職員の勤務時間だけ保存できます");
+    const previous = duty ?? emptyWeekDuty();
     duty = normalizeWeekDuty(input.duty);
+    for (const weekday of DUTY_WEEKDAYS) {
+      const next = duty[weekday];
+      const prior = previous[weekday];
+      if (next.status === prior.status && next.start === prior.start && next.end === prior.end && prior.slots) {
+        next.slots = prior.slots;
+      } else {
+        delete next.slots;
+      }
+    }
     await saveStaffDuty(sql, space, location, id, duty);
   }
   const person = attachDuty(mapPerson(updated[0]), duty ? new Map([[id, duty]]) : new Map());
@@ -469,6 +480,36 @@ export async function saveSchedule(
   return { version: asNumber(inserted[0]?.version) };
 }
 
+export async function loadStaffSchedule(
+  space: DataSpace,
+  location: LocationId,
+): Promise<{ schedule: ScheduleData }> {
+  await ensureReady(space);
+  const { settings } = await loadSettings(space, location);
+  const people = await listPeople(space, location);
+  return { schedule: scheduleFromStaff(people, settings.slots) };
+}
+
+export async function saveStaffSchedule(
+  space: DataSpace,
+  location: LocationId,
+  input: unknown,
+): Promise<{ schedule: ScheduleData }> {
+  const { settings } = await loadSettings(space, location);
+  const people = await listPeople(space, location);
+  const allowed = new Set(people.filter((person) => person.kind === "staff" && person.active).map((person) => person.id));
+  const schedule = normalizeSchedule(input, settings.slots.map((slot) => slot.id), allowed);
+  const changed = applyStaffSchedule(people, schedule, settings.slots);
+  if (changed.size > 0) {
+    await withTransaction(async (query) => {
+      for (const [personId, duty] of changed) {
+        await saveStaffDuty(query, space, location, personId, duty);
+      }
+    });
+  }
+  return loadStaffSchedule(space, location);
+}
+
 export async function applySheetImport(
   space: DataSpace,
   location: LocationId,
@@ -702,8 +743,15 @@ function findStaffByName(staff: PersonRow[], name: string): PersonRow | undefine
 }
 
 async function loadStaffDuties(space: DataSpace, location: LocationId): Promise<Map<string, StaffWeekDuty>> {
-  const rows = await sql<{ person_id: string; weekday: unknown; status: string; start_time: string; end_time: string }>(
-    `select person_id, weekday, status, start_time, end_time
+  const rows = await sql<{
+    person_id: string;
+    weekday: unknown;
+    status: string;
+    start_time: string;
+    end_time: string;
+    slot_ids: string;
+  }>(
+    `select person_id, weekday, status, start_time, end_time, slot_ids
      from staff_duties where space = $1 and location = $2`,
     [space, location],
   );
@@ -712,10 +760,12 @@ async function loadStaffDuties(space: DataSpace, location: LocationId): Promise<
     const weekday = String(asNumber(row.weekday));
     if (!DUTY_WEEKDAYS.includes(weekday as (typeof DUTY_WEEKDAYS)[number])) continue;
     const duty = duties.get(row.person_id) ?? emptyWeekDuty();
+    const slots = decodeDutySlots(row.slot_ids);
     duty[weekday as (typeof DUTY_WEEKDAYS)[number]] = {
       status: row.status ?? "",
       start: row.start_time ?? "",
       end: row.end_time ?? "",
+      ...(slots ? { slots } : {}),
     };
     duties.set(row.person_id, duty);
   }
@@ -733,11 +783,12 @@ async function saveStaffDuty(
   for (const weekday of DUTY_WEEKDAYS) {
     const day = normalized[weekday];
     await query(
-      `insert into staff_duties (space, location, person_id, weekday, status, start_time, end_time, updated_at)
-       values ($1, $2, $3, $4, $5, $6, $7, now())
+      `insert into staff_duties (space, location, person_id, weekday, status, start_time, end_time, slot_ids, updated_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, now())
        on conflict (space, location, person_id, weekday) do update
-       set status = excluded.status, start_time = excluded.start_time, end_time = excluded.end_time, updated_at = now()`,
-      [space, location, personId, Number(weekday), day.status, day.start, day.end],
+       set status = excluded.status, start_time = excluded.start_time, end_time = excluded.end_time,
+           slot_ids = excluded.slot_ids, updated_at = now()`,
+      [space, location, personId, Number(weekday), day.status, day.start, day.end, encodeDutySlots(day.slots)],
     );
   }
 }
