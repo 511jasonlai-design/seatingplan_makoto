@@ -78,12 +78,12 @@ export function FloorPlan({
   const topTables = mode === "print" ? [...grouped.top, ...grouped.extra] : grouped.top;
   const placed = freeBoxes.filter((box) => box.x != null && box.y != null);
   return (
-    <div className={mode === "print" ? "floor print-floor floor-canvas" : "floor floor-canvas"} data-floor-canvas={interactive ? "1" : undefined}>
+    <div className={mode === "print" ? "floor print-floor floor-canvas paper-floor" : "floor floor-canvas paper-floor"} data-floor-canvas={interactive ? "1" : undefined}>
       <div className="floor-body">
         {grouped.left.length > 0 && <div className="floor-left">{grouped.left.map(card)}</div>}
         <div className="floor-right">
           {topTables.length > 0 && <div className="floor-row">{topTables.map(card)}</div>}
-          {grouped.bottom.length > 0 && <div className="floor-row">{grouped.bottom.map(card)}</div>}
+          {grouped.bottom.length > 0 && <div className="floor-row floor-row-bottom">{grouped.bottom.map(card)}</div>}
         </div>
       </div>
       {mode !== "print" && grouped.extra.length > 0 && <div className="floor-extra">{grouped.extra.map(card)}</div>}
@@ -138,9 +138,8 @@ function TableCard({
   const workNames = fitWorkNames(view.headingNames, budget);
   return (
     <section className="table-card" aria-label={table.label}>
-      <h3 className="table-cap">
-        <span className="table-name">{table.label}</span>
-        {workNames.length > 0 && (
+      {workNames.length > 0 && (
+        <h3 className="table-cap">
           <span className="table-works">
             {workNames.map((name) => (
               <span key={name} className="table-work">
@@ -148,8 +147,8 @@ function TableCard({
               </span>
             ))}
           </span>
-        )}
-      </h3>
+        </h3>
+      )}
       <div className="table-block">
         <div
           className="table-grid"

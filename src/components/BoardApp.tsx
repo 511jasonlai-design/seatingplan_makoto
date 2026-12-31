@@ -82,6 +82,7 @@ type DayResponse = {
   slots: Record<string, unknown>;
   temporary?: string[];
   dailyDuties?: DailyDuties;
+  extraSeatNotice?: string;
   updatedAt: string | null;
 };
 
@@ -272,6 +273,7 @@ export function BoardApp() {
         setVersion(dayRes.version);
         versionRef.current = dayRes.version;
         setSampleDay(dayRes.sample);
+        if (dayRes.extraSeatNotice) setNotice(dayRes.extraSeatNotice);
         setSlotId((prev) => {
           if (prev && settingsRes.settings.slots.some((item) => item.id === prev)) return prev;
           const wanted = new URLSearchParams(window.location.search).get("slot");
@@ -1056,6 +1058,7 @@ export function BoardApp() {
           </div>
 
           {regularChartVisible && (
+          <div className="paper-chart">
           <div className="floor-scroll">
             <FloorPlan
               tables={settings.tables}
@@ -1076,6 +1079,93 @@ export function BoardApp() {
               }
               onPointerDown={bind}
             />
+          </div>
+          <div className="areas paper-areas">
+            {workAreas.map((area, index) => (
+              <AreaCard
+                key={area.id}
+                area={area}
+                overId={overId}
+                selectedId={selected?.id ?? null}
+                times={times}
+                count={slot.quarterCount}
+                onPointerDown={bind}
+                nameOf={nameOf}
+                contextNames={slotDisplayPeople(slot).map((person) => person.name)}
+                onChange={(patch) =>
+                  patchSlot((draft) => {
+                    const found = draft.areas.find((item) => item.id === area.id);
+                    if (!found) return;
+                    if (patch.name != null) found.name = patch.name;
+                    if (patch.workType !== undefined) found.workType = patch.workType;
+                    if (patch.tanto != null) found.tanto = patch.tanto;
+                  })
+                }
+                onMove={(dir) =>
+                  patchSlot((draft) => {
+                    const regular = regularAreas(draft.areas);
+                    const from = regular.findIndex((item) => item.id === area.id);
+                    const to = from + dir;
+                    if (from < 0 || to < 0 || to >= regular.length) return;
+                    const [item] = regular.splice(from, 1);
+                    regular.splice(to, 0, item);
+                    draft.areas = [...regular, ...freeBoxesOf(draft.areas), ...specialAreasOf(draft.areas), cleaningAreaOf(draft.areas)];
+                  }, true)
+                }
+                onRemove={() => {
+                  if (isSpecialAreaId(area.id)) return;
+                  const run = () => {
+                    patchSlot((draft) => {
+                      const removed = draft.areas.find((item) => item.id === area.id);
+                      draft.areas = draft.areas.filter((item) => item.id !== area.id);
+                      if (!removed) return;
+                      for (const person of removed.people) {
+                        if (person.kind !== "staff" && !draft.attendance.some((item) => item.id === person.id)) {
+                          draft.attendance.push({ id: person.id, name: person.name, number: person.number, kind: person.kind });
+                        }
+                      }
+                    }, true);
+                    setConfirm(null);
+                  };
+                  if (area.people.length || area.staff.length || area.tanto.trim()) {
+                    setConfirm({
+                      title: "作業場所を削除",
+                      body: `「${areaLabel(area)}」を削除します。中にいる人は未配置に戻します。`,
+                      ok: "削除",
+                      danger: true,
+                      run,
+                    });
+                  } else run();
+                }}
+                canUp={index > 0}
+                canDown={index < workAreas.length - 1}
+              />
+            ))}
+            <button
+              type="button"
+              className="btn add-area"
+              onClick={() =>
+                patchSlot((draft) => {
+                  draft.areas = [
+                    ...regularAreas(draft.areas),
+                    {
+                      id: newId("area"),
+                      name: "新しい作業場所",
+                      workType: "",
+                      tanto: "",
+                      people: [],
+                      staff: [],
+                    },
+                    ...freeBoxesOf(draft.areas),
+                    ...specialAreasOf(draft.areas),
+                    cleaningAreaOf(draft.areas),
+                  ];
+                }, true)
+              }
+            >
+              作業場所を追加
+            </button>
+          </div>
           </div>
           )}
 
@@ -1226,95 +1316,6 @@ export function BoardApp() {
                 {cleaningArea.people.length === 0 && <span className="muted">掃除する利用者をドロップ</span>}
               </div>
             </article>
-          )}
-
-          {regularChartVisible && (
-          <div className="areas">
-            {workAreas.map((area, index) => (
-              <AreaCard
-                key={area.id}
-                area={area}
-                overId={overId}
-                selectedId={selected?.id ?? null}
-                times={times}
-                count={slot.quarterCount}
-                onPointerDown={bind}
-                nameOf={nameOf}
-                contextNames={slotDisplayPeople(slot).map((person) => person.name)}
-                onChange={(patch) =>
-                  patchSlot((draft) => {
-                    const found = draft.areas.find((item) => item.id === area.id);
-                    if (!found) return;
-                    if (patch.name != null) found.name = patch.name;
-                    if (patch.workType !== undefined) found.workType = patch.workType;
-                    if (patch.tanto != null) found.tanto = patch.tanto;
-                  })
-                }
-                onMove={(dir) =>
-                  patchSlot((draft) => {
-                    const regular = regularAreas(draft.areas);
-                    const from = regular.findIndex((item) => item.id === area.id);
-                    const to = from + dir;
-                    if (from < 0 || to < 0 || to >= regular.length) return;
-                    const [item] = regular.splice(from, 1);
-                    regular.splice(to, 0, item);
-                    draft.areas = [...regular, ...freeBoxesOf(draft.areas), ...specialAreasOf(draft.areas), cleaningAreaOf(draft.areas)];
-                  }, true)
-                }
-                onRemove={() => {
-                  if (isSpecialAreaId(area.id)) return;
-                  const run = () => {
-                    patchSlot((draft) => {
-                      const removed = draft.areas.find((item) => item.id === area.id);
-                      draft.areas = draft.areas.filter((item) => item.id !== area.id);
-                      if (!removed) return;
-                      for (const person of removed.people) {
-                        if (person.kind !== "staff" && !draft.attendance.some((item) => item.id === person.id)) {
-                          draft.attendance.push({ id: person.id, name: person.name, number: person.number, kind: person.kind });
-                        }
-                      }
-                    }, true);
-                    setConfirm(null);
-                  };
-                  if (area.people.length || area.staff.length || area.tanto.trim()) {
-                    setConfirm({
-                      title: "作業場所を削除",
-                      body: `「${areaLabel(area)}」を削除します。中にいる人は未配置に戻します。`,
-                      ok: "削除",
-                      danger: true,
-                      run,
-                    });
-                  } else run();
-                }}
-                canUp={index > 0}
-                canDown={index < workAreas.length - 1}
-              />
-            ))}
-            <button
-              type="button"
-              className="btn add-area"
-              onClick={() =>
-                patchSlot((draft) => {
-                  draft.areas = [
-                    ...regularAreas(draft.areas),
-                    {
-                      id: newId("area"),
-                      name: "新しい作業場所",
-                      workType: "",
-                      tanto: "",
-                      people: [],
-                      staff: [],
-                    },
-                    ...freeBoxesOf(draft.areas),
-                    ...specialAreasOf(draft.areas),
-                    cleaningAreaOf(draft.areas),
-                  ];
-                }, true)
-              }
-            >
-              作業場所を追加
-            </button>
-          </div>
           )}
 
           {regularChartVisible && (
